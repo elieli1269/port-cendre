@@ -21,5 +21,5 @@ Puis ouvre l’adresse affichée par le serveur.
 
 Fiction originale. Épargne les civils.
 
-Modèles 3D : voitures, immeubles et personnage de Kenney (CC0).
+Modèles 3D : voitures et immeubles de Kenney (CC0) ; personnages 3D (Soldat d'élite Three.js / Khronos CC0, Mercenaires et Citoyens de Quaternius CC0).
 L’APK debug est dans les releases GitHub. Installe-le en autorisant les applications inconnues. Ce n’est pas une appli du Play Store.

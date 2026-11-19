@@ -3,11 +3,19 @@ import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { BLOCKS, type BlockStyle } from "@/game/layout";
 
+export type ActorTemplate = {
+  root: THREE.Object3D;
+  idle: THREE.AnimationClip | null;
+  run: THREE.AnimationClip | null;
+};
+
 export type ModelKit = {
   cars: Record<string, THREE.Group>;
   buildings: Record<string, THREE.Object3D>;
   actor: THREE.Object3D | null;
   clips: { idle: THREE.AnimationClip | null; run: THREE.AnimationClip | null };
+  hostiles: ActorTemplate[];
+  civils: ActorTemplate[];
 };
 
 const CARS = ["sedan-sports", "sedan", "taxi", "police", "van", "suv", "hatchback-sports"];
@@ -38,6 +46,51 @@ function primaryMesh(root: THREE.Object3D): THREE.Mesh | null {
   return found;
 }
 
+function prepareGltfCharacter(
+  scene: THREE.Group,
+  animations: THREE.AnimationClip[],
+  options?: {
+    height?: number;
+    hideMeshes?: string[];
+  },
+): ActorTemplate {
+  if (options?.hideMeshes) {
+    scene.traverse((obj) => {
+      if (options.hideMeshes!.includes(obj.name)) {
+        obj.visible = false;
+      }
+    });
+  }
+
+  scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    }
+  });
+
+  const box = new THREE.Box3().setFromObject(scene);
+  const height = Math.max(0.01, box.max.y - box.min.y);
+  const targetH = options?.height ?? 1.82;
+  const scale = targetH / height;
+  scene.scale.setScalar(scale);
+  scene.position.y = -box.min.y * scale;
+
+  let idle: THREE.AnimationClip | null = null;
+  let run: THREE.AnimationClip | null = null;
+
+  for (const clip of animations) {
+    const name = clip.name.toLowerCase();
+    if (!idle && name.includes("idle")) idle = clip;
+    if (!run && (name.includes("run") || name.includes("walk") || name.includes("sprint"))) run = clip;
+  }
+  if (!idle && animations.length > 0) idle = animations[0];
+  if (!run && animations.length > 1) run = animations[1];
+
+  return { root: scene, idle, run };
+}
+
 export async function loadModels(): Promise<ModelKit> {
   const gltf = new GLTFLoader();
   const cars: Record<string, THREE.Group> = {};
@@ -53,37 +106,93 @@ export async function loadModels(): Promise<ModelKit> {
     }),
   ]);
 
+  const hostiles: ActorTemplate[] = [];
+  const civils: ActorTemplate[] = [];
+
+  // 1. Modèles hostiles réels (Soldat tactique et Mercenaire / Gangster armé)
+  try {
+    const soldierGltf = await gltf.loadAsync("/models/characters/Soldier.glb");
+    hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
+  } catch (err) {
+    console.warn("Soldier.glb non chargé", err);
+  }
+
+  try {
+    const gangsterGltf = await gltf.loadAsync("/models/characters/gangster.glb");
+    hostiles.push(
+      prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
+        height: 1.82,
+        hideMeshes: [
+          "Sniper",
+          "SMG",
+          "RocketLauncher",
+          "Revolver",
+          "Revolver_Small",
+          "GrenadeLauncher",
+          "ShortCannon",
+          "Shotgun",
+          "Sniper_2",
+          "Shovel",
+          "Knife_2",
+          "Knife_1",
+        ],
+      }),
+    );
+  } catch (err) {
+    console.warn("gangster.glb non chargé", err);
+  }
+
+  // 2. Modèle civil réel (Citoyen urbain désarmé)
+  try {
+    const citizenGltf = await gltf.loadAsync("/models/characters/citizen.glb");
+    civils.push(
+      prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
+        height: 1.78,
+        hideMeshes: ["Sword"],
+      }),
+    );
+  } catch (err) {
+    console.warn("citizen.glb non chargé", err);
+  }
+
   let actor: THREE.Object3D | null = null;
   let idle: THREE.AnimationClip | null = null;
   let run: THREE.AnimationClip | null = null;
-  try {
-    const fbx = new FBXLoader();
-    const tex = new THREE.TextureLoader();
-    const [body, skin, idleFile, runFile] = await Promise.all([
-      fbx.loadAsync("/models/characters/characterMedium.fbx"),
-      tex.loadAsync("/models/characters/survivorMaleB.png"),
-      fbx.loadAsync("/models/characters/idle.fbx"),
-      fbx.loadAsync("/models/characters/run.fbx"),
-    ]);
-    skin.colorSpace = THREE.SRGBColorSpace;
-    body.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      mesh.material = new THREE.MeshStandardMaterial({ map: skin, roughness: 0.72, metalness: 0.02 });
-    });
-    const box = new THREE.Box3().setFromObject(body);
-    const height = Math.max(0.01, box.max.y - box.min.y);
-    const scale = 1.78 / height;
-    body.scale.setScalar(scale);
-    body.position.y = -box.min.y * scale;
-    actor = body;
-    idle = idleFile.animations[0] ?? null;
-    run = runFile.animations[0] ?? null;
-  } catch (err) {
-    console.warn("personnage 3D ignoré", err);
+
+  if (hostiles.length > 0) {
+    actor = hostiles[0].root;
+    idle = hostiles[0].idle;
+    run = hostiles[0].run;
+  } else {
+    try {
+      const fbx = new FBXLoader();
+      const tex = new THREE.TextureLoader();
+      const [body, skin, idleFile, runFile] = await Promise.all([
+        fbx.loadAsync("/models/characters/characterMedium.fbx"),
+        tex.loadAsync("/models/characters/survivorMaleB.png"),
+        fbx.loadAsync("/models/characters/idle.fbx"),
+        fbx.loadAsync("/models/characters/run.fbx"),
+      ]);
+      skin.colorSpace = THREE.SRGBColorSpace;
+      body.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.material = new THREE.MeshStandardMaterial({ map: skin, roughness: 0.72, metalness: 0.02 });
+      });
+      const box = new THREE.Box3().setFromObject(body);
+      const height = Math.max(0.01, box.max.y - box.min.y);
+      const scale = 1.78 / height;
+      body.scale.setScalar(scale);
+      body.position.y = -box.min.y * scale;
+      actor = body;
+      idle = idleFile.animations[0] ?? null;
+      run = runFile.animations[0] ?? null;
+    } catch (err) {
+      console.warn("personnage 3D ignoré", err);
+    }
   }
 
-  return { cars, buildings, actor, clips: { idle, run } };
+  return { cars, buildings, actor, clips: { idle, run }, hostiles, civils };
 }
 
 function fitCar(model: THREE.Object3D, length: number) {

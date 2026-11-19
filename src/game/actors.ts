@@ -42,19 +42,45 @@ export type ActorVisual = {
   gait: "idle" | "run";
 };
 
-type ActorTemplate = {
+export type ActorTemplate = {
   root: THREE.Object3D;
   idle: THREE.AnimationClip | null;
   run: THREE.AnimationClip | null;
 };
 
+let hostileRoster: ActorTemplate[] = [];
+let civilRoster: ActorTemplate[] = [];
 let actorTemplate: ActorTemplate | null = null;
+let hostileCounter = 0;
+let civilCounter = 0;
+
+export function setActorRoster(roster: {
+  hostiles?: ActorTemplate[];
+  civils?: ActorTemplate[];
+}) {
+  if (roster.hostiles && roster.hostiles.length > 0) hostileRoster = roster.hostiles;
+  if (roster.civils && roster.civils.length > 0) civilRoster = roster.civils;
+}
 
 export function setActorTemplate(
   root: THREE.Object3D,
   clips: { idle: THREE.AnimationClip | null; run: THREE.AnimationClip | null },
 ) {
   actorTemplate = { root, idle: clips.idle, run: clips.run };
+}
+
+function pickTemplate(kind: "hostile" | "civil"): ActorTemplate | null {
+  if (kind === "hostile" && hostileRoster.length > 0) {
+    const pick = hostileRoster[hostileCounter % hostileRoster.length];
+    hostileCounter++;
+    return pick;
+  }
+  if (kind === "civil" && civilRoster.length > 0) {
+    const pick = civilRoster[civilCounter % civilRoster.length];
+    civilCounter++;
+    return pick;
+  }
+  return actorTemplate;
 }
 
 function limb(geo: THREE.BoxGeometry, mat: THREE.Material, yPivot: number) {
@@ -67,7 +93,7 @@ function limb(geo: THREE.BoxGeometry, mat: THREE.Material, yPivot: number) {
 }
 
 export function makeActor(kind: "hostile" | "civil"): ActorVisual {
-  if (actorTemplate) return makeRigged(kind);
+  if (hostileRoster.length > 0 || civilRoster.length > 0 || actorTemplate) return makeRigged(kind);
   const group = new THREE.Group();
   const cloth = (kind === "hostile" ? clothHostile : clothCivil).clone();
   cloth.userData.shared = false;
@@ -115,40 +141,68 @@ const blankLimbs = (): Pick<ActorVisual, "legs" | "arms"> => ({
   arms: [new THREE.Group(), new THREE.Group()],
 });
 
-function makeRigged(kind: "hostile" | "civil"): ActorVisual {
-  const source = actorTemplate;
+function makeRigged(kind: "hostile" | "civil", template?: ActorTemplate): ActorVisual {
+  const source = template ?? pickTemplate(kind);
   if (!source) return makeActor(kind);
   const group = new THREE.Group();
   const model = cloneSkinned(source.root) as THREE.Object3D;
-  let cloth: THREE.MeshStandardMaterial | null = null;
+  const materials: THREE.MeshStandardMaterial[] = [];
   model.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
-    mat.emissive = new THREE.Color(kind === "hostile" ? 0xc44536 : 0x000000);
-    mat.emissiveIntensity = 0;
-    mesh.material = mat;
-    cloth ??= mat;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map((m) => {
+        const cloned = m.clone();
+        if ("emissive" in cloned) {
+          (cloned as THREE.MeshStandardMaterial).emissive = new THREE.Color(
+            kind === "hostile" ? 0xc44536 : 0x000000,
+          );
+          (cloned as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+          materials.push(cloned as THREE.MeshStandardMaterial);
+        }
+        return cloned;
+      });
+    } else if (mesh.material) {
+      const cloned = mesh.material.clone();
+      if ("emissive" in cloned) {
+        (cloned as THREE.MeshStandardMaterial).emissive = new THREE.Color(
+          kind === "hostile" ? 0xc44536 : 0x000000,
+        );
+        (cloned as THREE.MeshStandardMaterial).emissiveIntensity = 0;
+        materials.push(cloned as THREE.MeshStandardMaterial);
+      }
+      mesh.material = cloned;
+    }
   });
   group.add(model);
-  if (kind === "hostile") {
-    const band = new THREE.Mesh(bandGeo, bandMat);
-    band.position.set(0, 1.22, 0.18);
-    group.add(band);
-  }
+
   const bar = new THREE.Mesh(barGeo, barMat);
   bar.position.y = 2.05;
   bar.visible = kind === "hostile";
   group.add(bar);
+
   const mixer = new THREE.AnimationMixer(model);
   const idle = source.idle ? mixer.clipAction(source.idle) : null;
   const run = source.run ? mixer.clipAction(source.run) : null;
   idle?.play();
+
+  const baseCloth = materials[0] ?? (kind === "hostile" ? clothHostile : clothCivil).clone();
+  const cloth = new Proxy(baseCloth, {
+    set(target, prop, value) {
+      if (prop === "emissiveIntensity") {
+        for (const mat of materials) {
+          mat.emissiveIntensity = value;
+        }
+      }
+      return Reflect.set(target, prop, value);
+    },
+  });
+
   return {
     group,
     ...blankLimbs(),
     bar,
-    cloth: cloth ?? clothCivil.clone(),
+    cloth,
     mixer,
     idle,
     run,
@@ -157,7 +211,7 @@ function makeRigged(kind: "hostile" | "civil"): ActorVisual {
 }
 
 export function upgradeActor(actor: ActorVisual, kind: "hostile" | "civil") {
-  if (!actorTemplate) return;
+  if (hostileRoster.length === 0 && civilRoster.length === 0 && !actorTemplate) return;
   const next = makeRigged(kind);
   actor.group.clear();
   for (const child of [...next.group.children]) actor.group.add(child);
@@ -166,7 +220,10 @@ export function upgradeActor(actor: ActorVisual, kind: "hostile" | "civil") {
   actor.mixer = next.mixer;
   actor.idle = next.idle;
   actor.run = next.run;
-  actor.gait = "idle";
+  if (actor.gait === "run") {
+    actor.idle?.stop();
+    actor.run?.reset().play();
+  }
   actor.legs = next.legs;
   actor.arms = next.arms;
 }

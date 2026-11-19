@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { makeActor, setActorTemplate, upgradeActor, type ActorVisual } from "@/game/actors";
+import { makeActor, setActorRoster, setActorTemplate, upgradeActor, type ActorVisual } from "@/game/actors";
 import { applyCityModels, loadModels } from "@/game/models";
 import { GameAudio } from "@/game/audio";
 import type { HudSnapshot } from "@/game/types";
@@ -219,7 +219,10 @@ export class PortGame {
         applyCityModels(this.scene, kit);
         const sports = kit.cars["sedan-sports"];
         if (sports) this.mountDriveCar(sports);
-        if (kit.actor) {
+        if ((kit.hostiles && kit.hostiles.length > 0) || (kit.civils && kit.civils.length > 0)) {
+          setActorRoster({ hostiles: kit.hostiles, civils: kit.civils });
+          for (const npc of this.npcs) upgradeActor(npc, npc.kind);
+        } else if (kit.actor) {
           setActorTemplate(kit.actor, kit.clips);
           for (const npc of this.npcs) upgradeActor(npc, npc.kind);
         }
