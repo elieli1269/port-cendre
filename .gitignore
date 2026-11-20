@@ -9,4 +9,6 @@ artifacts
 dist
 
 dist-android
+dist-desktop
+release
 artifacts
