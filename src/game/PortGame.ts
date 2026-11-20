@@ -217,7 +217,7 @@ export class PortGame {
       .then((kit) => {
         if (this.dead) return;
         applyCityModels(this.scene, kit);
-        const sports = kit.cars["sedan-sports"];
+        const sports = kit.cars["ferrari"] ?? kit.cars["SportsCar"] ?? kit.cars["sedan-sports"];
         if (sports) this.mountDriveCar(sports);
         if ((kit.hostiles && kit.hostiles.length > 0) || (kit.civils && kit.civils.length > 0)) {
           setActorRoster({ hostiles: kit.hostiles, civils: kit.civils });
@@ -501,6 +501,23 @@ export class PortGame {
       obj.userData.spin = true;
       this.carWheels.push(obj as THREE.Mesh);
     });
+
+    // Projecteurs de phares avant de nuit
+    const headL = new THREE.SpotLight(0xfff2d8, 20, 36, Math.PI / 4.2, 0.4, 1.2);
+    headL.position.set(-0.65, 0.7, -2.1);
+    headL.target.position.set(-0.65, 0.2, -22);
+    const headR = new THREE.SpotLight(0xfff2d8, 20, 36, Math.PI / 4.2, 0.4, 1.2);
+    headR.position.set(0.65, 0.7, -2.1);
+    headR.target.position.set(0.65, 0.2, -22);
+    this.car.add(headL, headL.target, headR, headR.target);
+
+    // Feux arrière rouges de nuit
+    const tailL = new THREE.PointLight(0xff1808, 2.5, 6, 2);
+    tailL.position.set(-0.65, 0.7, 2.1);
+    const tailR = new THREE.PointLight(0xff1808, 2.5, 6, 2);
+    tailR.position.set(0.65, 0.7, 2.1);
+    this.car.add(tailL, tailR);
+
     this.placeCar();
   }
 

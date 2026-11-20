@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -99,6 +99,9 @@ writeFileSync(join(resourcesApp, "main.cjs"), mainCjs);
 // Copie des assets buildés
 const appDist = join(resourcesApp, "dist");
 cpSync(distDesktop, appDist, { recursive: true });
+if (existsSync(join(appDist, "desktop.html")) && !existsSync(join(appDist, "index.html"))) {
+  copyFileSync(join(appDist, "desktop.html"), join(appDist, "index.html"));
+}
 
 console.log("==> Succès ! Exécutable créé :");
 console.log("    " + newExe);
