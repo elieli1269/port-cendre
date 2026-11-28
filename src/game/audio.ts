@@ -91,7 +91,27 @@ export class GameAudio {
   }
 
   step() {
-    this.burst(110 + Math.random() * 30, 0.035, "triangle", 0.028, 480);
+    if (!this.ctx || !this.sfx || !this.noise) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(1100 + Math.random() * 350, t);
+    filter.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.014, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.024);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.sfx);
+    src.start(t);
+    src.stop(t + 0.03);
+    src.onended = () => {
+      src.disconnect();
+      filter.disconnect();
+      g.disconnect();
+    };
   }
 
   reload() {

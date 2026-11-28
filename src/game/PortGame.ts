@@ -1671,7 +1671,7 @@ export class PortGame {
       }
     } else {
       const speed = Math.hypot(this.vx, this.vz);
-      const bob = Math.sin(this.bob) * Math.min(1, speed / 4) * 0.04;
+      const bob = Math.sin(this.bob) * Math.min(1, speed / 4) * 0.018;
       const sx = Math.sin(this.shakeT * 42) * this.shake;
       const sy = Math.cos(this.shakeT * 37) * this.shake;
       this.camera.position.set(this.x + sx, 1.64 + bob + sy, this.z);
