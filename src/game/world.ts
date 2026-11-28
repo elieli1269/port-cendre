@@ -452,10 +452,11 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     roughness: 0.2,
   });
 
-  for (const block of BLOCKS) {
+  BLOCKS.forEach((block, idx) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(block.hw * 2, block.h, block.hd * 2), wallMat);
     mesh.position.set(block.x, block.h / 2, block.z);
     mesh.userData.prop = "block";
+    mesh.userData.blockIdx = idx;
     scene.add(mesh);
 
     // Collider du bâtiment
@@ -468,7 +469,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
       maxZ: block.z + block.hd,
     };
     pushBox(box, true);
-  }
+  });
 
   // Lignes médianes jaunes de circulation urbaine
   const dashGeo = new THREE.BoxGeometry(0.18, 0.02, 1.4);

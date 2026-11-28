@@ -328,8 +328,8 @@ export class PortGame {
     this.audio.unlock();
     this.resetSim();
     this.mode = "play";
-    this.message = "Berline ambre. A gauche, D droite. F pour descendre.";
-    this.msgT = 2.8;
+    this.message = "GTA 6 VICE CITY : W accélérer, A/D tourner, Espace drift, F sortir.";
+    this.msgT = 3.2;
     this.pushHud();
   }
 
@@ -808,8 +808,8 @@ export class PortGame {
       if (this.pedalBrake) throttle = Math.min(throttle, -1);
     }
     const drive = clamp(throttle, -1, 1);
-    if (drive > 0.05) this.carSpeed = approach(this.carSpeed, 46, 26 * dt);
-    else if (drive < -0.05) this.carSpeed = approach(this.carSpeed, -12, 22 * dt);
+    if (drive > 0.05) this.carSpeed = approach(this.carSpeed, 64, 30 * dt);
+    else if (drive < -0.05) this.carSpeed = approach(this.carSpeed, -14, 22 * dt);
     else this.carSpeed = approach(this.carSpeed, 0, 8 * dt);
 
     const speedFactor = clamp(Math.abs(this.carSpeed) / 10, 0.25, 1);
@@ -838,10 +838,14 @@ export class PortGame {
     }
     this.placeCar();
 
-    if (Math.abs(this.carSpeed) > 6) {
+    const kmh = Math.abs(this.carSpeed) * 3.6;
+    if (kmh > 20) {
       for (const npc of this.npcs) {
         if (npc.state === "dead" || npc.flash > 0.2) continue;
-        if (Math.hypot(npc.x - this.carX, npc.z - this.carZ) < 2.0) this.damageNpc(npc, 55, true);
+        if (Math.hypot(npc.x - this.carX, npc.z - this.carZ) < 2.2) {
+          const dmg = kmh >= 200 ? npc.hp + 100 : 35;
+          this.damageNpc(npc, dmg, true);
+        }
       }
     }
   }

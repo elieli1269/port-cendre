@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { BLOCKS, AIRPORT, type BlockStyle } from "@/game/layout";
 
 export type ActorTemplate = {
@@ -172,6 +174,9 @@ export function fitPlane(model: THREE.Object3D, targetWingspan: number) {
 export async function loadModelKit(): Promise<ModelKit> {
   const fbx = new FBXLoader();
   const gltf = new GLTFLoader();
+  const draco = new DRACOLoader();
+  draco.setDecoderPath("./draco/");
+  gltf.setDRACOLoader(draco);
 
   const cars: Record<string, THREE.Group> = {};
   const planes: Record<string, THREE.Group> = {};
@@ -182,7 +187,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   await Promise.all(
     BUILDING_GLTF_MODELS.map(async (name) => {
       try {
-        const file = await gltf.loadAsync(`/models/city/${name}.glb`);
+        const file = await gltf.loadAsync(`./models/city/${name}.glb`);
         enhanceBuildingMaterials(file.scene);
         buildings[name] = file.scene;
       } catch (err) {
@@ -194,7 +199,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   // 2. Chargement des Palmiers Vice City (GLTF)
   for (const name of ["PalmTree_1", "PalmTree_2"]) {
     try {
-      const file = await gltf.loadAsync(`/models/city/${name}.glb`);
+      const file = await gltf.loadAsync(`./models/city/${name}.glb`);
       file.scene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           obj.castShadow = true;
@@ -209,7 +214,7 @@ export async function loadModelKit(): Promise<ModelKit> {
 
   // 3. Chargement des Supercars (Ferrari GLTF + Quaternius FBX)
   try {
-    const ferrariFile = await gltf.loadAsync("/models/cars/ferrari.glb");
+    const ferrariFile = await gltf.loadAsync("./models/cars/ferrari.glb");
     enhanceCarMaterials(ferrariFile.scene);
     cars["ferrari"] = ferrariFile.scene;
   } catch (err) {
@@ -219,7 +224,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   await Promise.all(
     CAR_FBX_MODELS.map(async (name) => {
       try {
-        const file = await fbx.loadAsync(`/models/cars/${name}.fbx`);
+        const file = await fbx.loadAsync(`./models/cars/${name}.fbx`);
         enhanceCarMaterials(file);
         cars[name] = file;
       } catch (err) {
@@ -232,7 +237,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   await Promise.all(
     PLANE_MODELS.map(async (name) => {
       try {
-        const file = await fbx.loadAsync(`/models/cars/${name}.fbx`);
+        const file = await fbx.loadAsync(`./models/cars/${name}.fbx`);
         enhanceCarMaterials(file);
         planes[name] = file;
       } catch (err) {
@@ -246,14 +251,14 @@ export async function loadModelKit(): Promise<ModelKit> {
   const civils: ActorTemplate[] = [];
 
   try {
-    const soldierGltf = await gltf.loadAsync("/models/characters/Soldier.glb");
+    const soldierGltf = await gltf.loadAsync("./models/characters/Soldier.glb");
     hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
   } catch (err) {
     console.warn("Soldier.glb non chargé:", err);
   }
 
   try {
-    const gangsterGltf = await gltf.loadAsync("/models/characters/gangster.glb");
+    const gangsterGltf = await gltf.loadAsync("./models/characters/gangster.glb");
     hostiles.push(
       prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
         height: 1.82,
@@ -278,7 +283,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   }
 
   try {
-    const citizenGltf = await gltf.loadAsync("/models/characters/citizen.glb");
+    const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
     civils.push(
       prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
         height: 1.78,
@@ -307,7 +312,7 @@ function prepareGltfCharacter(
   animations: THREE.AnimationClip[],
   opts: { height: number; hideMeshes?: string[] },
 ): ActorTemplate {
-  const root = scene.clone(true);
+  const root = cloneSkinned(scene);
   const box = new THREE.Box3().setFromObject(root);
   const size = box.getSize(new THREE.Vector3());
   const h = Math.max(0.01, size.y);
@@ -342,15 +347,15 @@ function prepareGltfCharacter(
 }
 
 export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
-  // Masque les mesh blocks provisoires
+  const blockFallbacks = new Map<number, THREE.Object3D>();
   scene.traverse((obj) => {
-    if (obj.userData.prop === "block") {
-      obj.visible = false;
+    if (obj.userData.prop === "block" && typeof obj.userData.blockIdx === "number") {
+      blockFallbacks.set(obj.userData.blockIdx, obj);
     }
   });
 
   // 1. Placement des Nouveaux Bâtiments GTA 6 (Skyscrapers, Luxury Hotels, Villas, Hangars)
-  BLOCKS.forEach((block) => {
+  BLOCKS.forEach((block, idx) => {
     const list = STYLE[block.style] ?? ["Building1_Large"];
     let template: THREE.Object3D | null = null;
     for (const candidate of list) {
@@ -361,11 +366,14 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     }
     if (!template) return;
 
+    const fallback = blockFallbacks.get(idx);
+    if (fallback) fallback.visible = false;
+
     const building = template.clone(true);
     const box = new THREE.Box3().setFromObject(building);
     const size = box.getSize(new THREE.Vector3());
 
-    // Scale pour occuper le bloc
+    // Scale pour occuper le bloc exactement
     const targetW = block.hw * 2;
     const targetD = block.hd * 2;
     const targetH = block.h;
@@ -375,7 +383,9 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     const sy = targetH / Math.max(0.1, size.y);
 
     building.scale.set(sx, sy, sz);
-    building.position.set(block.x, 0, block.z);
+    const scaledBox = new THREE.Box3().setFromObject(building);
+    const center = scaledBox.getCenter(new THREE.Vector3());
+    building.position.set(block.x - center.x, -scaledBox.min.y, block.z - center.z);
     scene.add(building);
   });
 
