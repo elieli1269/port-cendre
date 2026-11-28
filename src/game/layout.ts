@@ -29,6 +29,22 @@ export const CAFE_SEATS = [
   { x: -24.8, z: 63.4, yaw: Math.PI },
 ];
 
+/** Commissariat de Police Vice PD : bâtiment entrable où on peut porter plainte */
+export const POLICE_STATION = {
+  x: 22,
+  z: 82,
+  hw: 7,
+  hd: 5,
+  h: 5.2,
+  doorX: 22,
+  doorZ: 77,
+  doorWidth: 2.4,
+  officerX: 22,
+  officerZ: 85.6,
+  carX: 11,
+  carZ: 75,
+};
+
 /** Half-extent of the modern Vice City district, in meters (210m x 210m). */
 export const WORLD = 105;
 

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, WORLD, type Block } from "@/game/layout";
+import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, WORLD, type Block } from "@/game/layout";
 
 export type Box3 = {
   minX: number;
@@ -28,6 +28,8 @@ export type City = {
   rain: THREE.BufferAttribute;
   cafeDoor: THREE.Group;
   cafeDoorCollider: Box3;
+  policeDoor: THREE.Group;
+  policeDoorCollider: Box3;
 };
 
 export function resolveCircle(x: number, z: number, r: number, boxes: Box3[]) {
@@ -742,6 +744,97 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   scene.add(cafeGroup);
 
+  // --- COMMISSARIAT DE POLICE (VICE PD - entrable avec porte ouvrante) ---
+  const pdGroup = new THREE.Group();
+  const pdWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 });
+  const pdBlueMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 });
+  const pdFloorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 });
+  const pdGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x93c5fd,
+    emissive: 0x3b82f6,
+    emissiveIntensity: 0.25,
+    transparent: true,
+    opacity: 0.4,
+    roughness: 0.15,
+  });
+
+  const addPdWall = (wx: number, wy: number, wz: number, w: number, h: number, d: number, collide = true, mat: THREE.Material = pdWallMat) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(wx, wy, wz);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    pdGroup.add(m);
+    if (collide) {
+      const box: Box3 = {
+        minX: wx - w / 2,
+        maxX: wx + w / 2,
+        minY: wy - h / 2,
+        maxY: wy + h / 2,
+        minZ: wz - d / 2,
+        maxZ: wz + d / 2,
+      };
+      colliders.push(box);
+      los.push(box);
+    }
+  };
+
+  const px = POLICE_STATION.x;
+  const pz = POLICE_STATION.z;
+  const phw = POLICE_STATION.hw;
+  const phd = POLICE_STATION.hd;
+  const ph = POLICE_STATION.h;
+
+  addPdWall(px, 0.03, pz, phw * 2, 0.06, phd * 2, false, pdFloorMat);
+  addPdWall(px, ph + 0.18, pz, phw * 2 + 0.6, 0.36, phd * 2 + 0.6, false, pdBlueMat);
+  addPdWall(px, ph / 2, pz + phd - wt / 2, phw * 2, ph, wt);
+  addPdWall(px - phw + wt / 2, ph / 2, pz, wt, ph, phd * 2);
+  addPdWall(px + phw - wt / 2, ph / 2, pz, wt, ph, phd * 2);
+
+  const pfz = pz - phd + wt / 2;
+  const pSideW = phw - POLICE_STATION.doorWidth / 2;
+  addPdWall(px - POLICE_STATION.doorWidth / 2 - pSideW / 2, 0.55, pfz, pSideW, 1.1, wt, true, pdBlueMat);
+  addPdWall(px + POLICE_STATION.doorWidth / 2 + pSideW / 2, 0.55, pfz, pSideW, 1.1, wt, true, pdBlueMat);
+  addPdWall(px - POLICE_STATION.doorWidth / 2 - pSideW / 2, 2.25, pfz, pSideW - 0.3, 2.3, 0.08, false, pdGlassMat);
+  addPdWall(px + POLICE_STATION.doorWidth / 2 + pSideW / 2, 2.25, pfz, pSideW - 0.3, 2.3, 0.08, false, pdGlassMat);
+  addPdWall(px - POLICE_STATION.doorWidth / 2 - pSideW / 2, 4.3, pfz, pSideW, 1.8, wt, false);
+  addPdWall(px + POLICE_STATION.doorWidth / 2 + pSideW / 2, 4.3, pfz, pSideW, 1.8, wt, false);
+  addPdWall(px, 3.9, pfz, POLICE_STATION.doorWidth + 0.2, 2.6, wt, false);
+
+  // Enseigne lumineuse POLICE / VICE PD
+  const pdNeonBlue = new THREE.Mesh(
+    new THREE.BoxGeometry(4.8, 0.75, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x2563eb, emissiveIntensity: 2.2, roughness: 0.2 }),
+  );
+  pdNeonBlue.position.set(px, 4.0, pz - phd - 0.16);
+  pdGroup.add(pdNeonBlue);
+
+  // Bureau d'accueil pour porter plainte
+  addPdWall(px, 0.55, pz + 2.4, 5.4, 1.1, 0.9, true, pdBlueMat);
+  const pdLight = new THREE.PointLight(0x93c5fd, 4.5, 18, 1.4);
+  pdLight.position.set(px, 3.6, pz);
+  pdGroup.add(pdLight);
+
+  // Porte battante du Commissariat
+  const policeDoor = new THREE.Group();
+  policeDoor.position.set(POLICE_STATION.doorX - POLICE_STATION.doorWidth / 2, 0, POLICE_STATION.doorZ);
+  const pdDoorFrame = new THREE.Mesh(new THREE.BoxGeometry(POLICE_STATION.doorWidth, 2.55, 0.12), pdBlueMat);
+  pdDoorFrame.position.set(POLICE_STATION.doorWidth / 2, 1.275, 0);
+  const pdDoorGlass = new THREE.Mesh(new THREE.BoxGeometry(POLICE_STATION.doorWidth - 0.36, 1.8, 0.14), pdGlassMat);
+  pdDoorGlass.position.set(POLICE_STATION.doorWidth / 2, 1.45, 0);
+  policeDoor.add(pdDoorFrame, pdDoorGlass);
+  pdGroup.add(policeDoor);
+
+  const policeDoorCollider: Box3 = {
+    minX: POLICE_STATION.doorX - POLICE_STATION.doorWidth / 2,
+    maxX: POLICE_STATION.doorX + POLICE_STATION.doorWidth / 2,
+    minY: 0,
+    maxY: 2.6,
+    minZ: POLICE_STATION.doorZ - 0.22,
+    maxZ: POLICE_STATION.doorZ + 0.22,
+  };
+  colliders.push(policeDoorCollider);
+  scene.add(pdGroup);
+
   return {
     colliders,
     los,
@@ -750,5 +843,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     rain: rainGeo.getAttribute("position") as THREE.BufferAttribute,
     cafeDoor,
     cafeDoorCollider,
+    policeDoor,
+    policeDoorCollider,
   };
 }

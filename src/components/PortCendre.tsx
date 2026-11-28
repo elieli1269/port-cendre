@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Crosshair, Heart, Pause, RotateCcw, Users, Volume2, VolumeX, Gauge, Compass } from "lucide-react";
-import { BLOCKS, WORLD, RACETRACK_PATH, AIRPORT, CAFE } from "@/game/layout";
+import { BLOCKS, WORLD, RACETRACK_PATH, AIRPORT, CAFE, POLICE_STATION } from "@/game/layout";
 import { INITIAL_HUD, type HudSnapshot } from "@/game/types";
 
 type Game = {
@@ -97,13 +97,18 @@ export function PortCendre() {
       ctx.fillRect(x, y, Math.max(2, x2 - x), Math.max(2, y2 - y));
     }
 
-    // Café Vice City sur la carte
+    // Café Vice City & Commissariat sur la carte
     const [cfX1, cfY1] = project(CAFE.x - CAFE.hw, CAFE.z - CAFE.hd);
     const [cfX2, cfY2] = project(CAFE.x + CAFE.hw, CAFE.z + CAFE.hd);
     ctx.fillStyle = "#b7791f";
     ctx.fillRect(cfX1, cfY1, Math.max(4, cfX2 - cfX1), Math.max(4, cfY2 - cfY1));
 
-    // Blips (avions, voitures, bots, café, medkits)
+    const [pdX1, pdY1] = project(POLICE_STATION.x - POLICE_STATION.hw, POLICE_STATION.z - POLICE_STATION.hd);
+    const [pdX2, pdY2] = project(POLICE_STATION.x + POLICE_STATION.hw, POLICE_STATION.z + POLICE_STATION.hd);
+    ctx.fillStyle = "#1e3a8a";
+    ctx.fillRect(pdX1, pdY1, Math.max(4, pdX2 - pdX1), Math.max(4, pdY2 - pdY1));
+
+    // Blips (avions, voitures, bots, café, commissariat, medkits)
     for (const blip of hud.blips) {
       const [x, y] = project(blip.x, blip.z);
       if (blip.k === "plane") {
@@ -118,6 +123,11 @@ export function PortCendre() {
         ctx.fillStyle = "#f6ad55"; // Orange Café
         ctx.beginPath();
         ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (blip.k === "police") {
+        ctx.fillStyle = "#3b82f6"; // Bleu Commissariat
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
         ctx.fill();
       } else if (blip.k === "c") {
         ctx.fillStyle = "#38bdf8"; // Bleu clair pour voir les 3 bots sur la map
@@ -178,6 +188,12 @@ export function PortCendre() {
             <div className="flex items-baseline gap-3">
               <p className="font-display text-3xl leading-none">{hud.score}</p>
               <p className="font-display text-xl leading-none text-emerald-400">{hud.money} $</p>
+              {hud.wanted > 0 && (
+                <p className="animate-pulse font-display text-lg leading-none tracking-widest text-amber-400">
+                  {"★".repeat(hud.wanted)}
+                  <span className="text-muted/40">{"★".repeat(5 - hud.wanted)}</span>
+                </p>
+              )}
             </div>
             {hud.riding && (
               <p className="mt-1 font-display text-2xl leading-none">
@@ -447,10 +463,21 @@ export function PortCendre() {
       )}
 
       {(hud.mode === "pause" || hud.mode === "dead") && (
-        <div className="absolute inset-0 flex items-center justify-center bg-bg/70 p-4">
-          <div className="w-full max-w-sm border border-border bg-bg p-6">
-            <p className="font-display text-xs tracking-widest text-primary">{hud.mode === "dead" ? "QUAI PERDU" : "EN PAUSE"}</p>
-            <h2 className="mt-2 font-display text-4xl tracking-wide">{hud.mode === "dead" ? "À terre" : "Pause"}</h2>
+        <div
+          className={`absolute inset-0 flex items-center justify-center p-4 ${
+            hud.arrested ? "bg-gradient-to-br from-blue-950/75 via-bg/70 to-red-950/75" : "bg-bg/70"
+          }`}
+        >
+          <div className="w-full max-w-sm border border-border bg-bg/95 p-6 backdrop-blur-md">
+            <p className="font-display text-xs tracking-widest text-primary">
+              {hud.arrested ? "POLICE DE VICE CITY" : hud.mode === "dead" ? "QUAI PERDU" : "EN PAUSE"}
+            </p>
+            <h2 className="mt-2 font-display text-4xl tracking-wide">
+              {hud.arrested ? "ARRÊTÉ !" : hud.mode === "dead" ? "À terre" : "Pause"}
+            </h2>
+            {hud.arrested && (
+              <p className="mt-2 text-sm text-blue-300">Un policier t'a attrapé et menotté. Ne te fais pas arrêter !</p>
+            )}
             <p className="mt-3 text-sm text-muted">
               Score {hud.score} · record {hud.best} · vague {hud.wave}
             </p>

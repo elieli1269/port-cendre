@@ -5,7 +5,7 @@ import { GameAudio } from "@/game/audio";
 import type { DialogueState, HudSnapshot } from "@/game/types";
 import { WEAPONS, createGuns } from "@/game/weapons";
 import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, type Medkit, type NavNode } from "@/game/world";
-import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, WORLD } from "@/game/layout";
+import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, WORLD } from "@/game/layout";
 
 type Mode = HudSnapshot["mode"];
 
@@ -42,6 +42,8 @@ type Npc = ActorVisual & {
   id: number;
   name: string;
   isBarman?: boolean;
+  isDeskOfficer?: boolean;
+  isPolice?: boolean;
   kind: "hostile" | "civil";
   x: number;
   z: number;
@@ -130,8 +132,12 @@ export class PortGame {
   private readonly rain: THREE.BufferAttribute;
   private readonly cafeDoor: THREE.Group;
   private readonly cafeDoorCollider: Box3;
+  private readonly policeDoor: THREE.Group;
+  private readonly policeDoorCollider: Box3;
   private cafeDoorOpen = false;
   private cafeDoorAngle = 0;
+  private policeDoorOpen = false;
+  private policeDoorAngle = 0;
   private cafeChatT = 2.5;
   private readonly guns: THREE.Group[];
   private readonly flashes: THREE.Mesh[];
@@ -161,7 +167,15 @@ export class PortGame {
   private stepT = 0.2;
   private health = 100;
   private money = 50;
+  private wanted = 0;
+  private arrested = false;
+  private arrestT = 0;
+  private playerY = 0;
+  private playerVy = 0;
+  private parachuteOpen = false;
   private weaponOut = false;
+  private readonly carDriver: THREE.Group;
+  private readonly parachuteGroup: THREE.Group;
   private seated = false;
   private dialogue: DialogueState | null = null;
   private weaponWarnT = 0;
@@ -279,10 +293,19 @@ export class PortGame {
     this.rain = city.rain;
     this.cafeDoor = city.cafeDoor;
     this.cafeDoorCollider = city.cafeDoorCollider;
+    this.policeDoor = city.policeDoor;
+    this.policeDoorCollider = city.policeDoorCollider;
 
+    this.carDriver = this.buildDriverMesh();
+    this.carDriver.visible = false;
     this.car = this.buildCar();
+    this.car.add(this.carDriver);
     this.scene.add(this.car);
     this.placeCar();
+
+    this.parachuteGroup = this.buildParachuteMesh();
+    this.parachuteGroup.visible = false;
+    this.scene.add(this.parachuteGroup);
 
     this.plane = this.buildPlane();
     this.scene.add(this.plane);
@@ -591,8 +614,11 @@ export class PortGame {
     this.vehicleMode = "none";
     this.riding = false;
     if (airborne) {
-      this.message = "Éjection en parachute ! Descente en cours...";
-      this.msgT = 2.5;
+      this.playerY = this.planeY;
+      this.playerVy = -2;
+      this.parachuteOpen = false;
+      this.message = "CHUTE LIBRE ! Appuie sur ESPACE pour ouvrir le parachute !";
+      this.msgT = 3.5;
       this.x = clamp(this.planeX, -WORLD + 4, WORLD - 4);
       this.z = clamp(this.planeZ, -WORLD + 4, WORLD - 4);
     } else {
@@ -691,8 +717,73 @@ export class PortGame {
     const tailR = new THREE.PointLight(0xff1808, 3, 8, 2);
     tailR.position.set(0.65, 0.7, 2.1);
     this.car.add(tailL, tailR);
+    this.car.add(this.carDriver);
 
     this.placeCar();
+  }
+
+  private buildDriverMesh() {
+    const g = new THREE.Group();
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd8a888, roughness: 0.7 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0xff007f, roughness: 0.6 });
+    const hair = new THREE.MeshStandardMaterial({ color: 0x1a1a1f, roughness: 0.8 });
+    const glasses = new THREE.MeshStandardMaterial({ color: 0x0a0a0c, metalness: 0.9, roughness: 0.1 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.48, 0.26), shirt);
+    torso.position.set(0, 0.72, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), skin);
+    head.position.set(0, 1.12, 0);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.165, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hair);
+    cap.position.set(0, 1.14, 0);
+    const shades = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.08), glasses);
+    shades.position.set(0, 1.13, 0.14);
+    g.add(torso, head, cap, shades);
+    g.position.set(-0.34, 0.05, 0.05);
+    return g;
+  }
+
+  private buildParachuteMesh() {
+    const g = new THREE.Group();
+    // Corps du joueur en chute libre / sous voile
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd8a888, roughness: 0.7 });
+    const suit = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.65, 0.26), suit);
+    torso.position.y = 1.05;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), skin);
+    head.position.y = 1.56;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.7, 0.18), suit);
+    legL.position.set(-0.13, 0.42, 0);
+    const legR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.7, 0.18), suit);
+    legR.position.set(0.13, 0.42, 0);
+    g.add(torso, head, legL, legR);
+
+    // Vraie voile de parachute 3D + suspentes
+    const canopy = new THREE.Group();
+    canopy.name = "canopy";
+    const domeMat = new THREE.MeshStandardMaterial({ color: 0xff007f, side: THREE.DoubleSide, roughness: 0.55 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0x00f0ff, side: THREE.DoubleSide, roughness: 0.55 });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.6, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), domeMat);
+    dome.scale.set(1.25, 0.7, 0.9);
+    dome.position.y = 3.2;
+    const stripe = new THREE.Mesh(new THREE.SphereGeometry(2.62, 16, 8, 0, Math.PI * 0.6, 0, Math.PI * 0.45), stripeMat);
+    stripe.scale.set(1.25, 0.7, 0.9);
+    stripe.position.y = 3.2;
+    canopy.add(dome, stripe);
+
+    const cordMat = new THREE.LineBasicMaterial({ color: 0xe2e8f0 });
+    for (const [cx, cz] of [
+      [-2.4, -1.0],
+      [2.4, -1.0],
+      [-2.4, 1.0],
+      [2.4, 1.0],
+    ]) {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 1.35, 0),
+        new THREE.Vector3(cx, 3.6, cz),
+      ]);
+      canopy.add(new THREE.Line(geo, cordMat));
+    }
+    g.add(canopy);
+    return g;
   }
 
   private buildPlane(): THREE.Group {
@@ -934,6 +1025,14 @@ export class PortGame {
   private resetSim() {
     for (const npc of this.npcs) this.scene.remove(npc.group);
     this.npcs.length = 0;
+    this.wanted = 0;
+    this.arrested = false;
+    this.arrestT = 0;
+    this.playerY = 0;
+    this.playerVy = 0;
+    this.parachuteOpen = false;
+    this.carDriver.visible = false;
+    this.parachuteGroup.visible = false;
     for (const car of this.botCars) {
       car.driver = null;
       car.speed = 0;
@@ -1008,9 +1107,79 @@ export class PortGame {
   }
 
   private spawnWave() {
-    // 3 bots non hostiles en 3D détaillée + 1 Barman derrière le comptoir du Café
+    // 3 bots non hostiles en 3D détaillée + 1 Barman au Café + 1 Officier au Commissariat
     while (this.alive("civil") < 3) this.spawnOne("civil");
     if (!this.npcs.some((n) => n.isBarman)) this.spawnBarman();
+    if (!this.npcs.some((n) => n.isDeskOfficer)) this.spawnDeskOfficer();
+  }
+
+  private spawnDeskOfficer() {
+    const visual = makeActor("hostile");
+    visual.bar.visible = false;
+    const officer: Npc = {
+      ...visual,
+      id: this.nextId++,
+      name: "Officier Vance",
+      isDeskOfficer: true,
+      kind: "civil",
+      x: POLICE_STATION.officerX,
+      z: POLICE_STATION.officerZ,
+      yaw: Math.PI,
+      hp: 150,
+      maxHp: 150,
+      state: "cafe",
+      node: 0,
+      prev: 0,
+      see: 0,
+      cd: 0,
+      phase: 0,
+      deadT: 0,
+      flash: 0,
+      car: null,
+      aiT: 9999,
+      robbedCd: 0,
+    };
+    officer.group.position.set(officer.x, 0, officer.z);
+    officer.group.rotation.y = officer.yaw + Math.PI;
+    this.scene.add(officer.group);
+    this.npcs.push(officer);
+  }
+
+  private spawnPolice(count: number) {
+    const activePolice = this.npcs.filter((n) => n.isPolice && n.state !== "dead").length;
+    const toSpawn = Math.min(count, Math.max(0, 6 - activePolice));
+    for (let i = 0; i < toSpawn; i++) {
+      const visual = makeActor("hostile");
+      const angle = Math.random() * Math.PI * 2;
+      const sx = clamp(this.x + Math.cos(angle) * (20 + Math.random() * 10), -WORLD + 6, WORLD - 6);
+      const sz = clamp(this.z + Math.sin(angle) * (20 + Math.random() * 10), -WORLD + 6, WORLD - 6);
+      const cop: Npc = {
+        ...visual,
+        id: this.nextId++,
+        name: "Policier",
+        isPolice: true,
+        kind: "hostile",
+        x: sx,
+        z: sz,
+        yaw: 0,
+        hp: 90,
+        maxHp: 90,
+        state: "chase",
+        node: this.randomNode(8),
+        prev: 0,
+        see: 12,
+        cd: 0.7 + Math.random() * 0.5,
+        phase: Math.random() * 6,
+        deadT: 0,
+        flash: 0,
+        car: null,
+        aiT: 0,
+        robbedCd: 0,
+      };
+      cop.group.position.set(cop.x, 0, cop.z);
+      this.scene.add(cop.group);
+      this.npcs.push(cop);
+    }
   }
 
   private spawnBarman() {
@@ -1166,7 +1335,43 @@ export class PortGame {
         wx /= wish;
         wz /= wish;
       }
-      if (this.seated) {
+      if (this.playerY > 0) {
+        if (!this.parachuteOpen && down("Space")) {
+          this.parachuteOpen = true;
+          this.audio.door();
+          this.message = "Parachute ouvert ! Dirige avec W/A/S/D";
+          this.msgT = 2.0;
+          this.emitSoon = true;
+        }
+        if (this.parachuteOpen) {
+          this.playerVy = approach(this.playerVy, -4.2, 18 * dt);
+          const glideTop = 10.5;
+          this.vx = approach(this.vx, (wx * (wish > 0 ? 1 : 0.45) + fx * 0.55) * glideTop, 10 * dt);
+          this.vz = approach(this.vz, (wz * (wish > 0 ? 1 : 0.45) + fz * 0.55) * glideTop, 10 * dt);
+        } else {
+          this.playerVy = Math.max(-28, this.playerVy - 16 * dt);
+          this.vx = approach(this.vx, wx * 5, 6 * dt);
+          this.vz = approach(this.vz, wz * 5, 6 * dt);
+        }
+        this.x = clamp(this.x + this.vx * dt, -WORLD + 3, WORLD - 3);
+        this.z = clamp(this.z + this.vz * dt, -WORLD + 3, WORLD - 3);
+        this.playerY += this.playerVy * dt;
+        if (this.playerY <= 0) {
+          this.playerY = 0;
+          const fatal = !this.parachuteOpen && this.playerVy < -10;
+          this.parachuteOpen = false;
+          this.playerVy = 0;
+          if (fatal) {
+            this.hurt(999);
+            this.message = "CHUTE MORTELLE — Parachute non ouvert !";
+            this.msgT = 4;
+          } else {
+            this.message = "Atterrissage réussi en parachute !";
+            this.msgT = 2;
+          }
+          this.emitSoon = true;
+        }
+      } else if (this.seated) {
         this.vx = 0;
         this.vz = 0;
         if (Math.abs(forward) > 0.2 || Math.abs(strafe) > 0.2) {
@@ -1279,6 +1484,32 @@ export class PortGame {
     } else {
       this.cafeDoorCollider.minX = CAFE.doorX - CAFE.doorWidth / 2;
       this.cafeDoorCollider.maxX = CAFE.doorX + CAFE.doorWidth / 2;
+    }
+
+    // Porte du Commissariat
+    const targetPdAngle = this.policeDoorOpen ? Math.PI * 0.48 : 0;
+    this.policeDoorAngle = approach(this.policeDoorAngle, targetPdAngle, dt * 4.2);
+    this.policeDoor.rotation.y = this.policeDoorAngle;
+    if (this.policeDoorAngle > 0.55) {
+      this.policeDoorCollider.minX = 9999;
+      this.policeDoorCollider.maxX = 9999;
+    } else {
+      this.policeDoorCollider.minX = POLICE_STATION.doorX - POLICE_STATION.doorWidth / 2;
+      this.policeDoorCollider.maxX = POLICE_STATION.doorX + POLICE_STATION.doorWidth / 2;
+    }
+
+    for (let i = this.explosions.length - 1; i >= 0; i--) {
+      const ex = this.explosions[i];
+      ex.t += dt;
+      const k = ex.t / 0.45;
+      ex.mesh.scale.setScalar(0.5 + k * 7.5);
+      (ex.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.85 * (1 - k));
+      if (ex.t >= 0.45) {
+        this.scene.remove(ex.mesh);
+        ex.mesh.geometry.dispose();
+        (ex.mesh.material as THREE.Material).dispose();
+        this.explosions.splice(i, 1);
+      }
     }
 
     const inCafe =
@@ -1481,14 +1712,18 @@ export class PortGame {
     if (byPlayer) {
       if (npc.kind === "hostile") {
         this.score += 100;
-        this.message = "Hostile à terre";
+        this.message = npc.isPolice ? "Policier neutralisé !" : "Hostile à terre";
         const cap = WEAPONS[this.weaponIndex].reserve;
         this.reserves[this.weaponIndex] = Math.min(cap, this.reserves[this.weaponIndex] + (this.weaponIndex === 2 ? 2 : 10));
       } else {
         this.score = Math.max(0, this.score - 250);
-        this.message = "Civil abattu — malus";
+        this.message = "Civil abattu — Police en route !";
       }
-      this.msgT = 1.35;
+      if (!npc.isDeskOfficer) {
+        this.wanted = Math.min(5, this.wanted + 1);
+        this.spawnPolice(2);
+      }
+      this.msgT = 1.8;
       this.noteBest();
       this.hitMarker = 1;
       this.emitSoon = true;
@@ -1530,7 +1765,20 @@ export class PortGame {
       this.faceToward(npc, this.x, this.z, dt, 3);
       return;
     }
+    if (npc.isDeskOfficer) {
+      npc.x = POLICE_STATION.officerX;
+      npc.z = POLICE_STATION.officerZ;
+      npc.state = "cafe";
+      this.faceToward(npc, this.x, this.z, dt, 3);
+      return;
+    }
     if (npc.kind === "hostile") {
+      if (npc.isPolice && this.wanted > 0 && this.mode === "play" && this.playerY < 1.5) {
+        if ((this.vehicleMode === "none" || Math.abs(this.carSpeed) < 3) && dist < 1.45) {
+          this.arrestPlayer();
+          return;
+        }
+      }
       if (see) {
         npc.see = 2.6;
         npc.state = dist < 15 ? "attack" : "chase";
@@ -1709,6 +1957,23 @@ export class PortGame {
     this.audio.gun("vesper", true);
   }
 
+  private arrestPlayer() {
+    if (this.mode !== "play") return;
+    this.arrested = true;
+    this.arrestT = 0;
+    this.mode = "dead";
+    this.vehicleMode = "none";
+    this.riding = false;
+    this.mouseFire = false;
+    this.touchFire = false;
+    this.dialogue = null;
+    this.message = "MENOTTÉ & ARRÊTÉ PAR LA POLICE !";
+    this.msgT = 6;
+    this.audio.hurt();
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.emitSoon = true;
+  }
+
   private hurt(amount: number) {
     if (this.mode !== "play" || this.invuln > 0) return;
     this.health -= amount;
@@ -1867,6 +2132,21 @@ export class PortGame {
     }
   }
 
+  private explosions: { mesh: THREE.Mesh; t: number }[] = [];
+
+  private spawnExplosion(x: number, y: number, z: number) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff6b1a,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 12), mat);
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+    this.explosions.push({ mesh, t: 0 });
+  }
+
   private tracerPool: { line: THREE.Line; life: number }[] = [];
   private tracerI = 0;
 
@@ -1921,10 +2201,29 @@ export class PortGame {
       kit.mesh.position.y = 0.72 + Math.sin(this.clock * 2.2 + kit.x) * 0.06;
     }
 
+    this.carDriver.visible = this.vehicleMode === "car" && this.mode !== "menu";
+    this.parachuteGroup.visible = this.playerY > 0.2 && this.vehicleMode === "none" && this.mode === "play";
+    if (this.parachuteGroup.visible) {
+      this.parachuteGroup.position.set(this.x, this.playerY, this.z);
+      this.parachuteGroup.rotation.y = this.yaw;
+      const canopy = this.parachuteGroup.getObjectByName("canopy");
+      if (canopy) canopy.visible = this.parachuteOpen;
+    }
+
     if (this.mode === "menu") {
       this.attr += dt * 0.08;
       this.camera.position.set(Math.sin(this.attr) * 24, 8.5 + Math.sin(this.attr * 0.6) * 1.4, Math.cos(this.attr) * 18 + 8);
       this.camera.lookAt(0, 2.2, -8);
+    } else if (this.mode === "dead" && this.arrested) {
+      this.arrestT += dt;
+      const ang = this.yaw + this.arrestT * 0.9;
+      this.camera.position.set(this.x + Math.sin(ang) * 4.2, 2.4, this.z + Math.cos(ang) * 4.2);
+      this.camera.lookAt(this.x, 1.1, this.z);
+    } else if (this.playerY > 0.2 && this.vehicleMode === "none") {
+      const fx = -Math.sin(this.yaw);
+      const fz = -Math.cos(this.yaw);
+      this.camera.position.set(this.x - fx * 5.8, this.playerY + 2.6, this.z - fz * 5.8);
+      this.camera.lookAt(this.x, this.playerY + 1.4, this.z);
     } else if (this.vehicleMode === "plane") {
       const cosPitch = Math.cos(this.planePitch);
       const fx = -Math.sin(this.planeYaw) * cosPitch;
@@ -2041,9 +2340,11 @@ export class PortGame {
     const distCar = Math.hypot(this.x - this.carX, this.z - this.carZ);
     const distPlane = Math.hypot(this.x - this.planeX, this.z - this.planeZ);
     const distDoor = Math.hypot(this.x - CAFE.doorX, this.z - CAFE.doorZ);
+    const distPdDoor = Math.hypot(this.x - POLICE_STATION.doorX, this.z - POLICE_STATION.doorZ);
     const nearCar = this.vehicleMode === "none" && distCar < 5.0;
     const nearPlane = this.vehicleMode === "none" && distPlane < 5.8 && this.planeY < 2.5;
     const nearDoor = this.vehicleMode === "none" && distDoor < 3.4;
+    const nearPdDoor = this.vehicleMode === "none" && distPdDoor < 3.4;
     const nearBot =
       this.vehicleMode === "none"
         ? this.npcs.find((n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 3.0)
@@ -2054,11 +2355,20 @@ export class PortGame {
         : undefined;
 
     let vehiclePrompt = "";
-    if (this.seated) vehiclePrompt = "E · SE LEVER DE LA CHAISE";
+    if (this.playerY > 0.5 && !this.parachuteOpen) vehiclePrompt = "ESPACE · OUVRIR LE PARACHUTE !";
+    else if (this.playerY > 0.5 && this.parachuteOpen) vehiclePrompt = "PARACHUTE OUVERT · W/A/S/D POUR DIRIGER";
+    else if (this.seated) vehiclePrompt = "E · SE LEVER DE LA CHAISE";
     else if (this.vehicleMode === "car") vehiclePrompt = "F · DESCENDRE DE LA SUPERCAR";
-    else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · ÉJECTION PARACHUTE" : "F · DESCENDRE DE L'AVION";
+    else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · SAUTER EN CHUTE LIBRE" : "F · DESCENDRE DE L'AVION";
     else if (nearDoor) vehiclePrompt = this.cafeDoorOpen ? "E · FERMER LA PORTE DU CAFÉ" : "E · OUVRIR LA PORTE DU CAFÉ";
-    else if (nearBot) vehiclePrompt = nearBot.isBarman ? "E · PARLER AU BARMAN RICO" : `E · DIALOGUER AVEC ${nearBot.name.toUpperCase()}`;
+    else if (nearPdDoor) vehiclePrompt = this.policeDoorOpen ? "E · FERMER LE COMMISSARIAT" : "E · OUVRIR LE COMMISSARIAT";
+    else if (nearBot) {
+      vehiclePrompt = nearBot.isBarman
+        ? "E · PARLER AU BARMAN RICO"
+        : nearBot.isDeskOfficer
+          ? "E · PORTER PLAINTE / COMMISSARIAT"
+          : `E · DIALOGUER AVEC ${nearBot.name.toUpperCase()}`;
+    }
     else if (nearSeat) vehiclePrompt = "E · S'ASSEOIR SUR LA CHAISE";
     else if (nearPlane) vehiclePrompt = "F · PILOTER L'AVION";
     else if (nearCar) vehiclePrompt = "F · CONDUIRE LA SUPERCAR";
@@ -2066,8 +2376,9 @@ export class PortGame {
     const currentSpeed = this.vehicleMode === "plane" ? this.planeSpeed : this.vehicleMode === "car" ? this.carSpeed : 0;
     const kmh = Math.round(Math.abs(currentSpeed) * 3.6);
 
-    // Blips sur le radar pour véhicules & Café
+    // Blips sur le radar pour véhicules, Café & Commissariat
     blips.push({ x: CAFE.x, z: CAFE.z, k: "cafe" });
+    blips.push({ x: POLICE_STATION.x, z: POLICE_STATION.z, k: "police" });
     if (this.vehicleMode !== "plane") {
       blips.push({ x: this.planeX, z: this.planeZ, k: "plane" });
     }
@@ -2080,6 +2391,10 @@ export class PortGame {
       mode: this.mode,
       health: this.health,
       money: this.money,
+      wanted: this.wanted,
+      arrested: this.arrested,
+      falling: this.playerY > 0.5,
+      parachuteOpen: this.parachuteOpen,
       weaponOut: this.weaponOut,
       seated: this.seated,
       dialogue: this.dialogue,
@@ -2181,6 +2496,15 @@ export class PortGame {
       this.emitSoon = true;
       return;
     }
+    const distPdDoor = Math.hypot(this.x - POLICE_STATION.doorX, this.z - POLICE_STATION.doorZ);
+    if (distPdDoor < 3.4) {
+      this.policeDoorOpen = !this.policeDoorOpen;
+      this.audio.door();
+      this.message = this.policeDoorOpen ? "Porte du Commissariat ouverte" : "Porte du Commissariat fermée";
+      this.msgT = 1.6;
+      this.emitSoon = true;
+      return;
+    }
     const nearBot = this.npcs.find(
       (n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 3.0,
     );
@@ -2204,7 +2528,22 @@ export class PortGame {
 
   private openDialogue(npc: Npc) {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
-    if (npc.isBarman) {
+    if (npc.isDeskOfficer) {
+      this.dialogue = {
+        npcId: npc.id,
+        speaker: "Officier Vance",
+        role: "Commissariat Vice PD",
+        text:
+          this.wanted > 0
+            ? `Vous êtes recherché (${this.wanted} ★) ! Payez votre amende ou rendez-vous !`
+            : "Commissariat de Vice City. Souhaitez-vous porter plainte ?",
+        choices: [
+          { id: "complaint", label: "Porter plainte (vol ou agression en ville)" },
+          { id: "fine", label: "Payer l'amende pour effacer les étoiles (30 $)" },
+          { id: "bye", label: "Rien à signaler, bonne journée." },
+        ],
+      };
+    } else if (npc.isBarman) {
       this.dialogue = {
         npcId: npc.id,
         speaker: "Barman Rico",
@@ -2249,7 +2588,33 @@ export class PortGame {
       this.closeDialogue();
       return;
     }
-    if (npc.isBarman) {
+    if (npc.isDeskOfficer) {
+      if (choiceId === "complaint") {
+        this.money += 20;
+        this.audio.pickup();
+        this.dialogue = {
+          ...this.dialogue,
+          text: "Plainte enregistrée ! Merci pour votre vigilance, voici 20 $ de prime citoyenne.",
+        };
+      } else if (choiceId === "fine") {
+        if (this.wanted === 0) {
+          this.dialogue = { ...this.dialogue, text: "Vous n'avez aucune étoile de recherche." };
+        } else if (this.money < 30) {
+          this.dialogue = { ...this.dialogue, text: "Il vous faut 30 $ pour régler l'amende !" };
+        } else {
+          this.money -= 30;
+          this.wanted = 0;
+          for (const n of this.npcs) {
+            if (n.isPolice && n.state !== "dead") {
+              n.state = "patrol";
+              n.see = 0;
+            }
+          }
+          this.audio.pickup();
+          this.dialogue = { ...this.dialogue, text: "Amende payée. Vos étoiles de recherche sont effacées." };
+        }
+      }
+    } else if (npc.isBarman) {
       if (choiceId === "espresso") {
         if (this.money < 5) {
           this.dialogue = { ...this.dialogue, text: "Désolé chef, il te faut 5 $ pour un espresso !" };
@@ -2291,8 +2656,10 @@ export class PortGame {
           npc.robbedCd = 45;
           npc.see = 3.5;
           npc.state = "flee";
+          this.wanted = Math.min(5, this.wanted + 1);
+          this.spawnPolice(2);
           this.audio.pickup();
-          this.message = `Tu as volé ${stolen} $ à ${npc.name} !`;
+          this.message = `Vol de ${stolen} $ ! La police est alertée !`;
           this.msgT = 2.6;
           this.closeDialogue();
           return;

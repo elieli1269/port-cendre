@@ -80,7 +80,13 @@ export class GameAudio {
     const scale = distant ? 0.35 : 1;
     if (id === "rafale") this.burst(150 + Math.random() * 30, 0.07, "square", 0.16 * scale, 1700);
     else if (id === "brise") this.burst(80, 0.2, "sawtooth", 0.3 * scale, 780);
+    else if (id === "bazooka") this.burst(62, 0.32, "sawtooth", 0.35 * scale, 520);
     else this.burst(190 + Math.random() * 24, 0.1, "triangle", 0.2 * scale, 2100);
+  }
+
+  explosion() {
+    this.burst(42, 0.55, "sawtooth", 0.48, 380);
+    this.burst(75, 0.38, "square", 0.28, 720);
   }
 
   hit() {

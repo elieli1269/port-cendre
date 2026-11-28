@@ -1,4 +1,4 @@
-export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car" | "cafe";
+export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car" | "cafe" | "police";
 
 export type Blip = { x: number; z: number; k: BlipKind };
 
@@ -20,6 +20,10 @@ export type HudSnapshot = {
   mode: "menu" | "play" | "pause" | "dead";
   health: number;
   money: number;
+  wanted: number;
+  arrested: boolean;
+  falling: boolean;
+  parachuteOpen: boolean;
   weaponOut: boolean;
   seated: boolean;
   dialogue: DialogueState | null;
@@ -63,6 +67,10 @@ export const INITIAL_HUD: HudSnapshot = {
   mode: "menu",
   health: 100,
   money: 50,
+  wanted: 0,
+  arrested: false,
+  falling: false,
+  parachuteOpen: false,
   weaponOut: false,
   seated: false,
   dialogue: null,

@@ -287,6 +287,13 @@ export async function loadModelKit(): Promise<ModelKit> {
     console.warn("gangster.glb non chargé:", err);
   }
 
+  try {
+    const soldierGltf = await gltf.loadAsync("./models/characters/Soldier.glb");
+    hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
+  } catch (err) {
+    console.warn("Soldier.glb non chargé:", err);
+  }
+
   const actor: THREE.Object3D | null = civils[0]?.root ?? null;
   const idle: THREE.AnimationClip | null = civils[0]?.idle ?? null;
   const run: THREE.AnimationClip | null = civils[0]?.run ?? null;
@@ -429,6 +436,7 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
   // 3. Voitures de course et véhicules de patrouille stationnés
   const raceCars: { name: string; x: number; z: number; yaw: number; scaleLen: number }[] = [
     { name: "SportsCar2", x: -52, z: 22, yaw: 0, scaleLen: 4.4 }, // Pitlane supercar
+    { name: "Cop", x: 11, z: 75, yaw: -Math.PI / 2, scaleLen: 4.4 }, // Voiture de police devant le commissariat
     { name: "Cop", x: 2, z: 12, yaw: Math.PI / 2, scaleLen: 4.3 },
   ];
 
