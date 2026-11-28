@@ -1,4 +1,4 @@
-export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car";
+export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car" | "cafe";
 
 export type Blip = { x: number; z: number; k: BlipKind };
 

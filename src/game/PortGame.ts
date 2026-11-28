@@ -5,7 +5,7 @@ import { GameAudio } from "@/game/audio";
 import type { HudSnapshot } from "@/game/types";
 import { WEAPONS, createGuns } from "@/game/weapons";
 import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, type Medkit, type NavNode } from "@/game/world";
-import { RACETRACK_CHECKPOINTS, AIRPORT, WORLD } from "@/game/layout";
+import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, WORLD } from "@/game/layout";
 
 type Mode = HudSnapshot["mode"];
 
@@ -30,15 +30,24 @@ const BOT_ROAD_LOOP = [
   { x: 42, z: 50 },
 ];
 
+const CAFE_LINES = [
+  "Un espresso bien chaud avant d'aller rouler !",
+  "T'as testé la Ferrari sur le circuit Grand Prix ?",
+  "La musique du Café Vice met trop bien !",
+  "Je finis mon café et je vais faire un tour en voiture.",
+  "Le coucher de soleil sur la plage est incroyable aujourd'hui.",
+];
+
 type Npc = ActorVisual & {
   id: number;
+  name: string;
   kind: "hostile" | "civil";
   x: number;
   z: number;
   yaw: number;
   hp: number;
   maxHp: number;
-  state: "patrol" | "chase" | "attack" | "flee" | "toCar" | "drive" | "dead";
+  state: "patrol" | "chase" | "attack" | "flee" | "toCar" | "drive" | "cafe" | "toCafe" | "dead";
   node: number;
   prev: number;
   see: number;
@@ -117,6 +126,11 @@ export class PortGame {
   private readonly nav: NavNode[];
   private readonly medkits: Medkit[];
   private readonly rain: THREE.BufferAttribute;
+  private readonly cafeDoor: THREE.Group;
+  private readonly cafeDoorCollider: Box3;
+  private cafeDoorOpen = false;
+  private cafeDoorAngle = 0;
+  private cafeChatT = 2.5;
   private readonly guns: THREE.Group[];
   private readonly flashes: THREE.Mesh[];
   private readonly gunRoot: THREE.Group;
@@ -256,6 +270,8 @@ export class PortGame {
     this.nav = city.nav;
     this.medkits = city.medkits;
     this.rain = city.rain;
+    this.cafeDoor = city.cafeDoor;
+    this.cafeDoorCollider = city.cafeDoorCollider;
 
     this.car = this.buildCar();
     this.scene.add(this.car);
@@ -990,19 +1006,24 @@ export class PortGame {
   }
 
   private spawnOne(kind: "hostile" | "civil") {
+    const idx = this.nextId - 1;
+    const names = ["Léa", "Marco", "Sam"];
     const node = this.randomNode(kind === "hostile" ? 16 : 10);
-    const spot = this.nav[node] ?? { x: 8, z: -8, links: [] };
     const visual = makeActor(kind);
+    const startInCafe = kind === "civil";
+    const startX = startInCafe ? CAFE.x + ((idx % 3) - 1) * 2.1 : (this.nav[node]?.x ?? 8);
+    const startZ = startInCafe ? CAFE.z + (idx % 2 === 0 ? -0.4 : 1.1) : (this.nav[node]?.z ?? -8);
     const npc: Npc = {
       ...visual,
       id: this.nextId++,
+      name: names[idx % names.length],
       kind,
-      x: spot.x,
-      z: spot.z,
+      x: startX,
+      z: startZ,
       yaw: Math.random() * Math.PI * 2,
       hp: kind === "hostile" ? 100 : 55,
       maxHp: kind === "hostile" ? 100 : 55,
-      state: "patrol",
+      state: startInCafe ? "cafe" : "patrol",
       node,
       prev: node,
       see: 0,
@@ -1011,7 +1032,7 @@ export class PortGame {
       deadT: 0,
       flash: 0,
       car: null,
-      aiT: 4 + Math.random() * 6,
+      aiT: startInCafe ? 5 + (idx % 3) * 5 : 4 + Math.random() * 6,
     };
     npc.group.position.set(npc.x, 0, npc.z);
     this.scene.add(npc.group);
@@ -1193,6 +1214,42 @@ export class PortGame {
         this.message = "Trousse +40";
         this.msgT = 1.3;
         this.emitSoon = true;
+      }
+    }
+
+    // Porte du Café, musique d'ambiance & conversations des bots
+    const botNearDoor = this.npcs.some(
+      (n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - CAFE.doorX, n.z - CAFE.doorZ) < 2.6,
+    );
+    const targetDoorAngle = this.cafeDoorOpen || botNearDoor ? Math.PI * 0.48 : 0;
+    this.cafeDoorAngle = approach(this.cafeDoorAngle, targetDoorAngle, dt * 4.2);
+    this.cafeDoor.rotation.y = this.cafeDoorAngle;
+    if (this.cafeDoorAngle > 0.55) {
+      this.cafeDoorCollider.minX = 9999;
+      this.cafeDoorCollider.maxX = 9999;
+    } else {
+      this.cafeDoorCollider.minX = CAFE.doorX - CAFE.doorWidth / 2;
+      this.cafeDoorCollider.maxX = CAFE.doorX + CAFE.doorWidth / 2;
+    }
+
+    const inCafe =
+      Math.abs(this.x - CAFE.x) <= CAFE.hw && Math.abs(this.z - CAFE.z) <= CAFE.hd && this.vehicleMode === "none";
+    const distCafe = Math.hypot(this.x - CAFE.x, this.z - CAFE.z);
+    const cafeVol = inCafe ? 1 : distCafe < 14 ? Math.max(0, 1 - distCafe / 14) * 0.45 : 0;
+    this.audio.setCafeVolume(cafeVol);
+
+    if (inCafe || distCafe < 9) {
+      this.cafeChatT -= dt;
+      if (this.cafeChatT <= 0) {
+        this.cafeChatT = 5.5 + Math.random() * 4;
+        const cafeBots = this.npcs.filter((n) => n.state === "cafe");
+        if (cafeBots.length > 0 && this.msgT <= 0.2) {
+          const speaker = cafeBots[(Math.random() * cafeBots.length) | 0];
+          const line = CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
+          this.message = `${speaker.name} : « ${line} »`;
+          this.msgT = 3.6;
+          this.emitSoon = true;
+        }
       }
     }
 
@@ -1435,6 +1492,33 @@ export class PortGame {
       } else {
         this.steerPatrol(npc, dt, 1.65);
       }
+    } else if (npc.state === "cafe") {
+      npc.aiT -= dt;
+      this.faceToward(npc, CAFE.x, CAFE.z + 2.4, dt, 2.5);
+      if (npc.aiT <= 0) {
+        npc.state = "patrol";
+        npc.aiT = 6 + Math.random() * 6;
+      }
+    } else if (npc.state === "toCafe") {
+      npc.aiT -= dt;
+      const inZone = Math.abs(npc.x - CAFE.x) < CAFE.hw - 1 && Math.abs(npc.z - CAFE.z) < CAFE.hd - 1;
+      if (inZone) {
+        npc.state = "cafe";
+        npc.aiT = 10 + Math.random() * 10;
+      } else if (npc.aiT <= 0) {
+        npc.state = "patrol";
+        npc.aiT = 5 + Math.random() * 5;
+      } else {
+        const doorDist = Math.hypot(CAFE.doorX - npc.x, CAFE.doorZ - 1.8 - npc.z);
+        npc.phase += dt * 7;
+        if (doorDist < 2.2) {
+          this.steer(npc, CAFE.x + (Math.random() - 0.5) * 3, CAFE.z, dt, 1.8);
+        } else if (doorDist > 18) {
+          this.steerGraph(npc, CAFE.doorX, CAFE.doorZ - 2.0, dt, 2.0);
+        } else {
+          this.steer(npc, CAFE.doorX, CAFE.doorZ - 2.0, dt, 2.0);
+        }
+      }
     } else if (npc.state === "drive" && npc.car) {
       const car = npc.car;
       npc.aiT -= dt;
@@ -1474,8 +1558,8 @@ export class PortGame {
         npc.x = exitPos.x;
         npc.z = exitPos.z;
         npc.group.visible = true;
-        npc.state = "patrol";
-        npc.aiT = 7 + Math.random() * 8;
+        npc.state = "toCafe";
+        npc.aiT = 28;
       }
     } else if (npc.state === "toCar" && npc.car) {
       const car = npc.car;
@@ -1875,19 +1959,28 @@ export class PortGame {
 
     const distCar = Math.hypot(this.x - this.carX, this.z - this.carZ);
     const distPlane = Math.hypot(this.x - this.planeX, this.z - this.planeZ);
+    const distDoor = Math.hypot(this.x - CAFE.doorX, this.z - CAFE.doorZ);
     const nearCar = this.vehicleMode === "none" && distCar < 5.0;
     const nearPlane = this.vehicleMode === "none" && distPlane < 5.8 && this.planeY < 2.5;
+    const nearDoor = this.vehicleMode === "none" && distDoor < 3.4;
+    const nearBot =
+      this.vehicleMode === "none"
+        ? this.npcs.find((n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 2.8)
+        : undefined;
 
     let vehiclePrompt = "";
     if (this.vehicleMode === "car") vehiclePrompt = "F · DESCENDRE DE LA SUPERCAR";
     else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · ÉJECTION PARACHUTE" : "F · DESCENDRE DE L'AVION";
+    else if (nearDoor) vehiclePrompt = this.cafeDoorOpen ? "E · FERMER LA PORTE DU CAFÉ" : "E · OUVRIR LA PORTE DU CAFÉ";
     else if (nearPlane) vehiclePrompt = "F · PILOTER L'AVION";
     else if (nearCar) vehiclePrompt = "F · CONDUIRE LA SUPERCAR";
+    else if (nearBot) vehiclePrompt = `E · DISCUTER AVEC ${nearBot.name.toUpperCase()}`;
 
     const currentSpeed = this.vehicleMode === "plane" ? this.planeSpeed : this.vehicleMode === "car" ? this.carSpeed : 0;
     const kmh = Math.round(Math.abs(currentSpeed) * 3.6);
 
-    // Blips sur le radar pour véhicules
+    // Blips sur le radar pour véhicules & Café
+    blips.push({ x: CAFE.x, z: CAFE.z, k: "cafe" });
     if (this.vehicleMode !== "plane") {
       blips.push({ x: this.planeX, z: this.planeZ, k: "plane" });
     }
@@ -1960,9 +2053,31 @@ export class PortGame {
     if (event.code === "Digit2" && !this.riding) this.switchTo(1);
     if (event.code === "Digit3" && !this.riding) this.switchTo(2);
     if (event.code === "KeyF") this.toggleVehicle();
+    if (event.code === "KeyE" && !this.riding) this.interactWorld();
     if (event.code === "Escape" && !this.locked) this.pause();
     if (event.code === "KeyM") this.toggleMute();
   };
+
+  private interactWorld() {
+    const distDoor = Math.hypot(this.x - CAFE.doorX, this.z - CAFE.doorZ);
+    if (distDoor < 3.4) {
+      this.cafeDoorOpen = !this.cafeDoorOpen;
+      this.audio.door();
+      this.message = this.cafeDoorOpen ? "Porte du Café ouverte" : "Porte du Café fermée";
+      this.msgT = 1.6;
+      this.emitSoon = true;
+      return;
+    }
+    const nearBot = this.npcs.find(
+      (n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 2.8,
+    );
+    if (nearBot) {
+      const line = CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
+      this.message = `${nearBot.name} : « ${line} »`;
+      this.msgT = 3.5;
+      this.emitSoon = true;
+    }
+  }
 
   private onKeyUp = (event: KeyboardEvent) => {
     this.liveKeys.delete(event.code);

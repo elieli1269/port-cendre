@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, WORLD, type Block } from "@/game/layout";
+import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, WORLD, type Block } from "@/game/layout";
 
 export type Box3 = {
   minX: number;
@@ -26,6 +26,8 @@ export type City = {
   nav: NavNode[];
   medkits: Medkit[];
   rain: THREE.BufferAttribute;
+  cafeDoor: THREE.Group;
+  cafeDoorCollider: Box3;
 };
 
 export function resolveCircle(x: number, z: number, r: number, boxes: Box3[]) {
@@ -597,5 +599,142 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   rain.frustumCulled = false;
   scene.add(rain);
 
-  return { colliders, los, nav, medkits, rain: rainGeo.getAttribute("position") as THREE.BufferAttribute };
+  // --- CAFÉ VICE CITY (Bâtiment entrable avec porte ouvrante et intérieur) ---
+  const cafeGroup = new THREE.Group();
+  const cafeWallMat = new THREE.MeshStandardMaterial({ color: 0xf4e4d0, roughness: 0.78 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3b2416, roughness: 0.65 });
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x6e472b, roughness: 0.6 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xffd7a8,
+    emissive: 0xff9a44,
+    emissiveIntensity: 0.2,
+    transparent: true,
+    opacity: 0.36,
+    roughness: 0.15,
+  });
+
+  const addCafeWall = (cx: number, cy: number, cz: number, w: number, h: number, d: number, collide = true, mat: THREE.Material = cafeWallMat) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(cx, cy, cz);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    cafeGroup.add(m);
+    if (collide) {
+      const box: Box3 = {
+        minX: cx - w / 2,
+        maxX: cx + w / 2,
+        minY: cy - h / 2,
+        maxY: cy + h / 2,
+        minZ: cz - d / 2,
+        maxZ: cz + d / 2,
+      };
+      colliders.push(box);
+      los.push(box);
+    }
+  };
+
+  const cx = CAFE.x;
+  const cz = CAFE.z;
+  const hw = CAFE.hw;
+  const hd = CAFE.hd;
+  const ch = CAFE.h;
+  const wt = 0.35;
+
+  // Sol & Toit du Café
+  addCafeWall(cx, 0.03, cz, hw * 2, 0.06, hd * 2, false, floorMat);
+  addCafeWall(cx, ch + 0.15, cz, hw * 2 + 0.6, 0.3, hd * 2 + 0.6, false, trimMat);
+
+  // Murs arrière, gauche, droit
+  addCafeWall(cx, ch / 2, cz + hd - wt / 2, hw * 2, ch, wt);
+  addCafeWall(cx - hw + wt / 2, ch / 2, cz, wt, ch, hd * 2);
+  addCafeWall(cx + hw - wt / 2, ch / 2, cz, wt, ch, hd * 2);
+
+  // Façade avant (z = cz - hd) avec ouverture de porte au centre (doorWidth = 2.2)
+  const fz = cz - hd + wt / 2;
+  const sideW = hw - CAFE.doorWidth / 2;
+  // Bas des murs avant + vitrines
+  addCafeWall(cx - CAFE.doorWidth / 2 - sideW / 2, 0.55, fz, sideW, 1.1, wt);
+  addCafeWall(cx + CAFE.doorWidth / 2 + sideW / 2, 0.55, fz, sideW, 1.1, wt);
+  addCafeWall(cx - CAFE.doorWidth / 2 - sideW / 2, 2.25, fz, sideW - 0.3, 2.3, 0.08, false, glassMat);
+  addCafeWall(cx + CAFE.doorWidth / 2 + sideW / 2, 2.25, fz, sideW - 0.3, 2.3, 0.08, false, glassMat);
+  addCafeWall(cx - CAFE.doorWidth / 2 - sideW / 2, 4.1, fz, sideW, 1.4, wt, false);
+  addCafeWall(cx + CAFE.doorWidth / 2 + sideW / 2, 4.1, fz, sideW, 1.4, wt, false);
+  // Linteau au-dessus de la porte
+  addCafeWall(cx, 3.7, fz, CAFE.doorWidth + 0.2, 2.2, wt, false);
+
+  // Enseigne néon CAFÉ VICE
+  const neonMat = new THREE.MeshStandardMaterial({
+    color: 0xff8c42,
+    emissive: 0xff5500,
+    emissiveIntensity: 2.0,
+    roughness: 0.2,
+  });
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.7, 0.22), neonMat);
+  sign.position.set(cx, 3.65, cz - hd - 0.15);
+  cafeGroup.add(sign);
+
+  // Comptoir & machine à espresso au fond
+  addCafeWall(cx, 0.55, cz + 2.8, 6.2, 1.1, 0.9, true, trimMat);
+  const espresso = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9, 0.55, 0.5),
+    new THREE.MeshStandardMaterial({ color: 0xc0c8d0, metalness: 0.85, roughness: 0.2 }),
+  );
+  espresso.position.set(cx - 1.2, 1.38, cz + 2.8);
+  cafeGroup.add(espresso);
+
+  // 3 tables rondes + tabourets
+  const tablePositions: [number, number][] = [
+    [cx - 3.4, cz - 0.8],
+    [cx + 3.4, cz - 0.8],
+    [cx + 3.2, cz + 1.4],
+  ];
+  for (const [tx, tz] of tablePositions) {
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 16), trimMat);
+    top.position.set(tx, 0.82, tz);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 0.82, 10), trimMat);
+    leg.position.set(tx, 0.41, tz);
+    cafeGroup.add(top, leg);
+  }
+
+  // Éclairage chaleureux intérieur
+  const cafeLight = new THREE.PointLight(0xffb86c, 5.0, 18, 1.4);
+  cafeLight.position.set(cx, 3.4, cz);
+  cafeGroup.add(cafeLight);
+
+  // Porte battante 3D (pivot gauche)
+  const cafeDoor = new THREE.Group();
+  cafeDoor.position.set(CAFE.doorX - CAFE.doorWidth / 2, 0, CAFE.doorZ);
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(CAFE.doorWidth, 2.55, 0.12), trimMat);
+  doorFrame.position.set(CAFE.doorWidth / 2, 1.275, 0);
+  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(CAFE.doorWidth - 0.36, 1.8, 0.14), glassMat);
+  doorGlass.position.set(CAFE.doorWidth / 2, 1.45, 0);
+  const handle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.35, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0xf6e05e, metalness: 0.9, roughness: 0.2 }),
+  );
+  handle.position.set(CAFE.doorWidth - 0.24, 1.1, 0);
+  cafeDoor.add(doorFrame, doorGlass, handle);
+  cafeGroup.add(cafeDoor);
+
+  const cafeDoorCollider: Box3 = {
+    minX: CAFE.doorX - CAFE.doorWidth / 2,
+    maxX: CAFE.doorX + CAFE.doorWidth / 2,
+    minY: 0,
+    maxY: 2.6,
+    minZ: CAFE.doorZ - 0.22,
+    maxZ: CAFE.doorZ + 0.22,
+  };
+  colliders.push(cafeDoorCollider);
+
+  scene.add(cafeGroup);
+
+  return {
+    colliders,
+    los,
+    nav,
+    medkits,
+    rain: rainGeo.getAttribute("position") as THREE.BufferAttribute,
+    cafeDoor,
+    cafeDoorCollider,
+  };
 }

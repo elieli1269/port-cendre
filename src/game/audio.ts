@@ -6,6 +6,9 @@ export class GameAudio {
   private sfx: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private beds: AudioNode[] = [];
+  private cafeGain: GainNode | null = null;
+  private cafeTimer: number | null = null;
+  private cafeStep = 0;
   muted = false;
 
   unlock() {
@@ -53,9 +56,24 @@ export class GameAudio {
         }
       }
     }
+    if (this.cafeTimer !== null) {
+      window.clearInterval(this.cafeTimer);
+      this.cafeTimer = null;
+    }
     this.beds = [];
     void this.ctx?.close();
     this.ctx = null;
+  }
+
+  door() {
+    this.blip(660, 0.08, 0.06);
+    this.blip(880, 0.12, 0.05);
+  }
+
+  setCafeVolume(level: number) {
+    if (!this.ctx || !this.cafeGain) return;
+    const clamped = Math.max(0, Math.min(1, level));
+    this.cafeGain.gain.setTargetAtTime(clamped * 0.14, this.ctx.currentTime, 0.25);
   }
 
   gun(id: string, distant = false) {
@@ -151,6 +169,43 @@ export class GameAudio {
     drone.start();
     fifth.start();
     this.beds.push(drone, fifth);
+
+    // Musique d'ambiance lounge/café (accords doux Fmaj7 -> Em7 -> Dm7 -> Cmaj7)
+    this.cafeGain = this.ctx.createGain();
+    this.cafeGain.gain.value = 0;
+    this.cafeGain.connect(this.master);
+
+    const chords = [
+      [174.61, 220.0, 261.63, 329.63], // Fmaj7
+      [164.81, 196.0, 246.94, 293.66], // Em7
+      [146.83, 174.61, 220.0, 261.63], // Dm7
+      [130.81, 164.81, 196.0, 246.94], // Cmaj7
+    ];
+    const playBar = () => {
+      if (!this.ctx || !this.cafeGain) return;
+      const now = this.ctx.currentTime;
+      const chord = chords[this.cafeStep % chords.length];
+      this.cafeStep++;
+      for (const freq of chord) {
+        const osc = this.ctx.createOscillator();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+        const lpf = this.ctx.createBiquadFilter();
+        lpf.type = "lowpass";
+        lpf.frequency.value = 720;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.18, now + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.002, now + 1.5);
+        osc.connect(lpf);
+        lpf.connect(g);
+        g.connect(this.cafeGain);
+        osc.start(now);
+        osc.stop(now + 1.55);
+      }
+    };
+    playBar();
+    this.cafeTimer = window.setInterval(playBar, 1600);
   }
 
   private blip(freq: number, dur: number, gain: number) {

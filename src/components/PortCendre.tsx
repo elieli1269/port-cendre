@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Crosshair, Heart, Pause, RotateCcw, Users, Volume2, VolumeX, Gauge, Compass } from "lucide-react";
-import { BLOCKS, WORLD, RACETRACK_PATH, AIRPORT } from "@/game/layout";
+import { BLOCKS, WORLD, RACETRACK_PATH, AIRPORT, CAFE } from "@/game/layout";
 import { INITIAL_HUD, type HudSnapshot } from "@/game/types";
 
 type Game = {
@@ -95,7 +95,13 @@ export function PortCendre() {
       ctx.fillRect(x, y, Math.max(2, x2 - x), Math.max(2, y2 - y));
     }
 
-    // Blips (avions, voitures, ennemis, medkits)
+    // Café Vice City sur la carte
+    const [cfX1, cfY1] = project(CAFE.x - CAFE.hw, CAFE.z - CAFE.hd);
+    const [cfX2, cfY2] = project(CAFE.x + CAFE.hw, CAFE.z + CAFE.hd);
+    ctx.fillStyle = "#b7791f";
+    ctx.fillRect(cfX1, cfY1, Math.max(4, cfX2 - cfX1), Math.max(4, cfY2 - cfY1));
+
+    // Blips (avions, voitures, bots, café, medkits)
     for (const blip of hud.blips) {
       const [x, y] = project(blip.x, blip.z);
       if (blip.k === "plane") {
@@ -106,6 +112,19 @@ export function PortCendre() {
       } else if (blip.k === "car") {
         ctx.fillStyle = "#48bb78"; // Vert supercar
         ctx.fillRect(x - 2, y - 2, 4, 4);
+      } else if (blip.k === "cafe") {
+        ctx.fillStyle = "#f6ad55"; // Orange Café
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (blip.k === "c") {
+        ctx.fillStyle = "#38bdf8"; // Bleu clair pour voir les 3 bots sur la map
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1;
+        ctx.stroke();
       } else {
         ctx.fillStyle = blip.k === "h" ? "#e53e3e" : blip.k === "m" ? "#00f0ff" : "#e2e8f0";
         ctx.fillRect(x - 2, y - 2, 4, 4);

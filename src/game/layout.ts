@@ -9,6 +9,18 @@ export type Block = {
   style: BlockStyle;
 };
 
+/** Café Vice City : bâtiment entrable avec porte ouvrante, musique et bots */
+export const CAFE = {
+  x: -28,
+  z: 62,
+  hw: 6,
+  hd: 5,
+  h: 4.8,
+  doorX: -28,
+  doorZ: 57,
+  doorWidth: 2.2,
+};
+
 /** Half-extent of the modern Vice City district, in meters (150m x 150m). */
 export const WORLD = 75;
 
