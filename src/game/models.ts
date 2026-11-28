@@ -246,12 +246,50 @@ export async function loadModelKit(): Promise<ModelKit> {
     }),
   );
 
-  // 5. Personnages 3D désactivés (bots supprimés)
+  // 5. Personnages 3D détaillés non hostiles (piétons Vice City)
   const hostiles: ActorTemplate[] = [];
   const civils: ActorTemplate[] = [];
-  const actor: THREE.Object3D | null = null;
-  const idle: THREE.AnimationClip | null = null;
-  const run: THREE.AnimationClip | null = null;
+
+  try {
+    const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
+    civils.push(
+      prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
+        height: 1.78,
+        hideMeshes: ["Sword"],
+      }),
+    );
+  } catch (err) {
+    console.warn("citizen.glb non chargé:", err);
+  }
+
+  try {
+    const gangsterGltf = await gltf.loadAsync("./models/characters/gangster.glb");
+    civils.push(
+      prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
+        height: 1.8,
+        hideMeshes: [
+          "Sniper",
+          "SMG",
+          "RocketLauncher",
+          "Revolver",
+          "Revolver_Small",
+          "GrenadeLauncher",
+          "ShortCannon",
+          "Shotgun",
+          "Sniper_2",
+          "Shovel",
+          "Knife_2",
+          "Knife_1",
+        ],
+      }),
+    );
+  } catch (err) {
+    console.warn("gangster.glb non chargé:", err);
+  }
+
+  const actor: THREE.Object3D | null = civils[0]?.root ?? null;
+  const idle: THREE.AnimationClip | null = civils[0]?.idle ?? null;
+  const run: THREE.AnimationClip | null = civils[0]?.run ?? null;
 
   return { cars, planes, buildings, palms, actor, clips: { idle, run }, hostiles, civils };
 }
@@ -262,13 +300,6 @@ function prepareGltfCharacter(
   opts: { height: number; hideMeshes?: string[] },
 ): ActorTemplate {
   const root = cloneSkinned(scene);
-  const box = new THREE.Box3().setFromObject(root);
-  const size = box.getSize(new THREE.Vector3());
-  const h = Math.max(0.01, size.y);
-  const s = opts.height / h;
-  root.scale.setScalar(s);
-  const lifted = new THREE.Box3().setFromObject(root);
-  root.position.y = -lifted.min.y;
 
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -279,7 +310,29 @@ function prepareGltfCharacter(
         mesh.visible = false;
       }
     }
+    const skinned = obj as THREE.SkinnedMesh;
+    if (skinned.isSkinnedMesh && skinned.skeleton) {
+      skinned.skeleton.pose();
+      skinned.skeleton.update();
+    }
   });
+
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const h = Math.max(0.01, size.y);
+  const s = opts.height / h;
+  root.scale.multiplyScalar(s);
+  root.updateMatrixWorld(true);
+
+  const lifted = new THREE.Box3().setFromObject(root);
+  const finalH = lifted.getSize(new THREE.Vector3()).y;
+  if (finalH > 0.01 && Math.abs(finalH - opts.height) > 0.1) {
+    root.scale.multiplyScalar(opts.height / finalH);
+    root.updateMatrixWorld(true);
+  }
+  const grounded = new THREE.Box3().setFromObject(root);
+  root.position.y = -grounded.min.y;
 
   const findClip = (...names: string[]) => {
     for (const name of names) {
@@ -289,8 +342,8 @@ function prepareGltfCharacter(
     return null;
   };
 
-  const idle = findClip("idle", "stand") ?? animations[0] ?? null;
-  const run = findClip("run", "walk", "sprint") ?? animations[1] ?? animations[0] ?? null;
+  const idle = findClip("idle_neutral", "idle", "stand") ?? animations[0] ?? null;
+  const run = findClip("walk", "run", "sprint") ?? animations[1] ?? animations[0] ?? null;
 
   return { root, idle, run };
 }
@@ -377,9 +430,6 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
   const raceCars: { name: string; x: number; z: number; yaw: number; scaleLen: number }[] = [
     { name: "SportsCar2", x: -52, z: 22, yaw: 0, scaleLen: 4.4 }, // Pitlane supercar
     { name: "Cop", x: 2, z: 12, yaw: Math.PI / 2, scaleLen: 4.3 },
-    { name: "Taxi", x: -2, z: -16, yaw: -Math.PI / 2, scaleLen: 4.3 },
-    { name: "SUV", x: 18, z: 24, yaw: 0, scaleLen: 4.6 },
-    { name: "NormalCar1", x: 34, z: 24, yaw: Math.PI, scaleLen: 4.2 },
   ];
 
   raceCars.forEach((item) => {

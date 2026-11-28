@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { makeActor, setActorRoster, setActorTemplate, upgradeActor, type ActorVisual } from "@/game/actors";
-import { applyCityModels, loadModels, fitPlane } from "@/game/models";
+import { applyCityModels, loadModels, fitPlane, fitVehicle, enhanceCarMaterials } from "@/game/models";
 import { GameAudio } from "@/game/audio";
 import type { HudSnapshot } from "@/game/types";
 import { WEAPONS, createGuns } from "@/game/weapons";
@@ -8,6 +8,27 @@ import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, t
 import { RACETRACK_CHECKPOINTS, AIRPORT, WORLD } from "@/game/layout";
 
 type Mode = HudSnapshot["mode"];
+
+type BotCar = {
+  mesh: THREE.Group;
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  wpIdx: number;
+  driver: Npc | null;
+  spawnX: number;
+  spawnZ: number;
+  spawnYaw: number;
+  spawnWp: number;
+};
+
+const BOT_ROAD_LOOP = [
+  { x: 0, z: 50 },
+  { x: 0, z: -54 },
+  { x: 42, z: -54 },
+  { x: 42, z: 50 },
+];
 
 type Npc = ActorVisual & {
   id: number;
@@ -17,7 +38,7 @@ type Npc = ActorVisual & {
   yaw: number;
   hp: number;
   maxHp: number;
-  state: "patrol" | "chase" | "attack" | "flee" | "dead";
+  state: "patrol" | "chase" | "attack" | "flee" | "toCar" | "drive" | "dead";
   node: number;
   prev: number;
   see: number;
@@ -25,6 +46,8 @@ type Npc = ActorVisual & {
   phase: number;
   deadT: number;
   flash: number;
+  car: BotCar | null;
+  aiT: number;
 };
 
 const STEP = 1 / 60;
@@ -84,6 +107,7 @@ export class PortGame {
   private readonly onHud: (hud: HudSnapshot) => void;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
+  private readonly botCars: BotCar[] = [];
   private readonly viewScene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly viewCamera: THREE.PerspectiveCamera;
@@ -256,6 +280,40 @@ export class PortGame {
         } else if (kit.actor) {
           setActorTemplate(kit.actor, kit.clips);
           for (const npc of this.npcs) upgradeActor(npc, npc.kind);
+        }
+
+        // 3 voitures 3D pilotables par les bots non hostiles
+        if (this.botCars.length === 0) {
+          const specs = [
+            { name: "Taxi", x: 0, z: 18, yaw: 0, wpIdx: 1 },
+            { name: "SUV", x: 42, z: -18, yaw: Math.PI, wpIdx: 3 },
+            { name: "NormalCar1", x: 20, z: -54, yaw: -Math.PI / 2, wpIdx: 2 },
+          ];
+          for (const spec of specs) {
+            const src = kit.cars[spec.name] ?? kit.cars["SportsCar2"] ?? kit.cars["ferrari"];
+            if (!src) continue;
+            const model = src.clone(true);
+            fitVehicle(model, 4.3);
+            enhanceCarMaterials(model);
+            const wrap = new THREE.Group();
+            wrap.add(model);
+            wrap.position.set(spec.x, 0, spec.z);
+            wrap.rotation.y = spec.yaw;
+            this.scene.add(wrap);
+            this.botCars.push({
+              mesh: wrap,
+              x: spec.x,
+              z: spec.z,
+              yaw: spec.yaw,
+              speed: 0,
+              wpIdx: spec.wpIdx,
+              driver: null,
+              spawnX: spec.x,
+              spawnZ: spec.z,
+              spawnYaw: spec.yaw,
+              spawnWp: spec.wpIdx,
+            });
+          }
         }
       })
       .catch((err) => console.warn("modèles 3D", err));
@@ -841,7 +899,7 @@ export class PortGame {
     const kmh = Math.abs(this.carSpeed) * 3.6;
     if (kmh > 20) {
       for (const npc of this.npcs) {
-        if (npc.state === "dead" || npc.flash > 0.2) continue;
+        if (npc.state === "dead" || npc.state === "drive" || npc.flash > 0.2) continue;
         if (Math.hypot(npc.x - this.carX, npc.z - this.carZ) < 2.2) {
           const dmg = kmh >= 200 ? npc.hp + 100 : 35;
           this.damageNpc(npc, dmg, true);
@@ -853,6 +911,16 @@ export class PortGame {
   private resetSim() {
     for (const npc of this.npcs) this.scene.remove(npc.group);
     this.npcs.length = 0;
+    for (const car of this.botCars) {
+      car.driver = null;
+      car.speed = 0;
+      car.x = car.spawnX;
+      car.z = car.spawnZ;
+      car.yaw = car.spawnYaw;
+      car.wpIdx = car.spawnWp;
+      car.mesh.position.set(car.x, 0, car.z);
+      car.mesh.rotation.y = car.yaw;
+    }
     this.civilSpawned = 0;
     this.x = -44;
     this.z = 32;
@@ -917,7 +985,8 @@ export class PortGame {
   }
 
   private spawnWave() {
-    // Bots supprimés à la demande du joueur
+    // 3 bots non hostiles en 3D détaillée qui se promènent et conduisent leurs voitures
+    while (this.alive("civil") < 3) this.spawnOne("civil");
   }
 
   private spawnOne(kind: "hostile" | "civil") {
@@ -941,6 +1010,8 @@ export class PortGame {
       phase: Math.random() * 6,
       deadT: 0,
       flash: 0,
+      car: null,
+      aiT: 4 + Math.random() * 6,
     };
     npc.group.position.set(npc.x, 0, npc.z);
     this.scene.add(npc.group);
@@ -1129,6 +1200,11 @@ export class PortGame {
     this.separate();
     for (const npc of this.npcs) {
       if (npc.state === "dead") {
+        if (npc.car) {
+          npc.car.driver = null;
+          npc.car = null;
+          npc.group.visible = true;
+        }
         const k = Math.min(1, npc.deadT / 0.45);
         npc.group.position.set(npc.x, -0.22 * k, npc.z);
         npc.group.rotation.order = "YXZ";
@@ -1137,6 +1213,11 @@ export class PortGame {
         npc.bar.visible = false;
         continue;
       }
+      if (npc.state === "drive") {
+        npc.group.visible = false;
+        continue;
+      }
+      npc.group.visible = true;
       const placed = resolveCircle(npc.x, npc.z, 0.36, this.colliders);
       npc.x = placed.x;
       npc.z = placed.z;
@@ -1145,7 +1226,7 @@ export class PortGame {
       npc.group.rotation.y = npc.yaw + Math.PI;
       npc.group.rotation.x = 0;
       if (npc.kind === "hostile") npc.bar.scale.x = clamp(npc.hp / npc.maxHp, 0.05, 1);
-      const moving = npc.state === "patrol" || npc.state === "chase" || npc.state === "flee";
+      const moving = npc.state === "patrol" || npc.state === "chase" || npc.state === "flee" || npc.state === "toCar";
       if (npc.mixer) {
         const gait = moving && npc.run ? "run" : "idle";
         if (npc.gait !== gait) {
@@ -1354,15 +1435,97 @@ export class PortGame {
       } else {
         this.steerPatrol(npc, dt, 1.65);
       }
-    } else if (see || npc.see > 0 || dist < 8) {
-      if (see || dist < 8) npc.see = 3.2;
+    } else if (npc.state === "drive" && npc.car) {
+      const car = npc.car;
+      npc.aiT -= dt;
+      const wp = BOT_ROAD_LOOP[car.wpIdx];
+      const wdx = wp.x - car.x;
+      const wdz = wp.z - car.z;
+      const wdist = Math.hypot(wdx, wdz);
+      if (wdist < 4.5) {
+        car.wpIdx = (car.wpIdx + 1) % BOT_ROAD_LOOP.length;
+      } else {
+        const desired = Math.atan2(-wdx, -wdz);
+        const diff = wrapPi(desired - car.yaw);
+        const turnRate = 2.6 * dt;
+        if (Math.abs(diff) <= turnRate) car.yaw = desired;
+        else car.yaw += Math.sign(diff) * turnRate;
+      }
+      const pDist = Math.hypot(this.x - car.x, this.z - car.z);
+      const targetSpeed = pDist < 6.5 ? 0 : 12.5;
+      car.speed = approach(car.speed, targetSpeed, (targetSpeed === 0 ? 18 : 10) * dt);
+      const cfx = -Math.sin(car.yaw);
+      const cfz = -Math.cos(car.yaw);
+      const nx = car.x + cfx * car.speed * dt;
+      const nz = car.z + cfz * car.speed * dt;
+      const solved = resolveCircle(nx, nz, 1.85, this.colliders);
+      car.x = clamp(solved.x, -WORLD + 4, WORLD - 4);
+      car.z = clamp(solved.z, -WORLD + 4, WORLD - 4);
+      car.mesh.position.set(car.x, 0, car.z);
+      car.mesh.rotation.y = car.yaw;
+      npc.x = car.x;
+      npc.z = car.z;
+      npc.yaw = car.yaw;
+      if (npc.aiT <= 0) {
+        car.speed = 0;
+        car.driver = null;
+        npc.car = null;
+        const exitPos = resolveCircle(car.x + Math.cos(car.yaw) * 2.3, car.z - Math.sin(car.yaw) * 2.3, 0.4, this.colliders);
+        npc.x = exitPos.x;
+        npc.z = exitPos.z;
+        npc.group.visible = true;
+        npc.state = "patrol";
+        npc.aiT = 7 + Math.random() * 8;
+      }
+    } else if (npc.state === "toCar" && npc.car) {
+      const car = npc.car;
+      npc.aiT -= dt;
+      if ((car.driver && car.driver !== npc) || npc.aiT <= 0) {
+        npc.car = null;
+        npc.state = "patrol";
+        npc.aiT = 5 + Math.random() * 5;
+      } else {
+        const cdist = Math.hypot(car.x - npc.x, car.z - npc.z);
+        npc.phase += dt * 7;
+        if (cdist < 2.6) {
+          car.driver = npc;
+          npc.state = "drive";
+          npc.group.visible = false;
+          npc.aiT = 10 + Math.random() * 10;
+        } else if (cdist > 18) {
+          this.steerGraph(npc, car.x, car.z, dt, 2.3);
+        } else {
+          this.steer(npc, car.x, car.z, dt, 2.3);
+        }
+      }
+    } else if (npc.see > 0) {
       npc.see -= dt;
       npc.state = "flee";
-      this.steer(npc, npc.x - (dx / dist) * 10, npc.z - (dz / dist) * 10, dt, 3.7);
+      this.steer(npc, npc.x - (dx / dist) * 10, npc.z - (dz / dist) * 10, dt, 3.6);
       npc.phase += dt * 9;
     } else {
       npc.state = "patrol";
-      this.steerPatrol(npc, dt, 1.35);
+      this.steerPatrol(npc, dt, 1.45);
+      npc.aiT -= dt;
+      if (npc.aiT <= 0 && this.botCars.length > 0) {
+        const free = this.botCars.filter((c) => !c.driver);
+        if (free.length > 0) {
+          let best = free[0];
+          let bestD = Math.hypot(best.x - npc.x, best.z - npc.z);
+          for (const c of free) {
+            const d = Math.hypot(c.x - npc.x, c.z - npc.z);
+            if (d < bestD) {
+              bestD = d;
+              best = c;
+            }
+          }
+          npc.car = best;
+          npc.state = "toCar";
+          npc.aiT = 18;
+        } else {
+          npc.aiT = 4;
+        }
+      }
     }
   }
 
@@ -1475,7 +1638,7 @@ export class PortGame {
   }
 
   private separate() {
-    const living = this.npcs.filter((npc) => npc.state !== "dead");
+    const living = this.npcs.filter((npc) => npc.state !== "dead" && npc.state !== "drive");
     for (let i = 0; i < living.length; i++) {
       const a = living[i];
       let pdx = a.x - this.x;
