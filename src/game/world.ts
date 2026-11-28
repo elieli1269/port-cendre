@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, WORLD, type Block } from "@/game/layout";
+import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, WORLD, type Block } from "@/game/layout";
 
 export type Box3 = {
   minX: number;
@@ -682,7 +682,8 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   espresso.position.set(cx - 1.2, 1.38, cz + 2.8);
   cafeGroup.add(espresso);
 
-  // 3 tables rondes + tabourets
+  // 3 tables rondes + chaises 3D
+  const chairMat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.7 });
   const tablePositions: [number, number][] = [
     [cx - 3.4, cz - 0.8],
     [cx + 3.4, cz - 0.8],
@@ -694,6 +695,19 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 0.82, 10), trimMat);
     leg.position.set(tx, 0.41, tz);
     cafeGroup.add(top, leg);
+  }
+  for (const seat of CAFE_SEATS) {
+    const chair = new THREE.Group();
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.08, 0.52), chairMat);
+    cushion.position.y = 0.48;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.08), chairMat);
+    back.position.set(0, 0.76, -0.22);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 0.46, 8), trimMat);
+    post.position.y = 0.23;
+    chair.add(cushion, back, post);
+    chair.position.set(seat.x, 0, seat.z);
+    chair.rotation.y = seat.yaw;
+    cafeGroup.add(chair);
   }
 
   // Éclairage chaleureux intérieur

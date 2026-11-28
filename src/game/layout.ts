@@ -9,7 +9,7 @@ export type Block = {
   style: BlockStyle;
 };
 
-/** Café Vice City : bâtiment entrable avec porte ouvrante, musique et bots */
+/** Café Vice City : bâtiment entrable avec porte ouvrante, musique, barman, chaises et bots */
 export const CAFE = {
   x: -28,
   z: 62,
@@ -19,10 +19,18 @@ export const CAFE = {
   doorX: -28,
   doorZ: 57,
   doorWidth: 2.2,
+  barmanX: -28,
+  barmanZ: 65.8,
 };
 
-/** Half-extent of the modern Vice City district, in meters (150m x 150m). */
-export const WORLD = 75;
+export const CAFE_SEATS = [
+  { x: -31.4, z: 60.2, yaw: 0 },
+  { x: -24.6, z: 60.2, yaw: 0 },
+  { x: -24.8, z: 63.4, yaw: Math.PI },
+];
+
+/** Half-extent of the modern Vice City district, in meters (210m x 210m). */
+export const WORLD = 105;
 
 /** Airport runway definition: Long straight for aircraft takeoff & landing */
 export const AIRPORT = {

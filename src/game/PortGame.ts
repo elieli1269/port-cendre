@@ -2,10 +2,10 @@ import * as THREE from "three";
 import { makeActor, setActorRoster, setActorTemplate, upgradeActor, type ActorVisual } from "@/game/actors";
 import { applyCityModels, loadModels, fitPlane, fitVehicle, enhanceCarMaterials } from "@/game/models";
 import { GameAudio } from "@/game/audio";
-import type { HudSnapshot } from "@/game/types";
+import type { DialogueState, HudSnapshot } from "@/game/types";
 import { WEAPONS, createGuns } from "@/game/weapons";
 import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, type Medkit, type NavNode } from "@/game/world";
-import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, WORLD } from "@/game/layout";
+import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, WORLD } from "@/game/layout";
 
 type Mode = HudSnapshot["mode"];
 
@@ -41,6 +41,7 @@ const CAFE_LINES = [
 type Npc = ActorVisual & {
   id: number;
   name: string;
+  isBarman?: boolean;
   kind: "hostile" | "civil";
   x: number;
   z: number;
@@ -57,6 +58,7 @@ type Npc = ActorVisual & {
   flash: number;
   car: BotCar | null;
   aiT: number;
+  robbedCd: number;
 };
 
 const STEP = 1 / 60;
@@ -158,6 +160,11 @@ export class PortGame {
   private bob = 0;
   private stepT = 0.2;
   private health = 100;
+  private money = 50;
+  private weaponOut = false;
+  private seated = false;
+  private dialogue: DialogueState | null = null;
+  private weaponWarnT = 0;
   private score = 0;
   private best = 0;
   private wave = 1;
@@ -1001,8 +1008,40 @@ export class PortGame {
   }
 
   private spawnWave() {
-    // 3 bots non hostiles en 3D détaillée qui se promènent et conduisent leurs voitures
+    // 3 bots non hostiles en 3D détaillée + 1 Barman derrière le comptoir du Café
     while (this.alive("civil") < 3) this.spawnOne("civil");
+    if (!this.npcs.some((n) => n.isBarman)) this.spawnBarman();
+  }
+
+  private spawnBarman() {
+    const visual = makeActor("civil");
+    const barman: Npc = {
+      ...visual,
+      id: this.nextId++,
+      name: "Barman Rico",
+      isBarman: true,
+      kind: "civil",
+      x: CAFE.barmanX,
+      z: CAFE.barmanZ,
+      yaw: Math.PI,
+      hp: 100,
+      maxHp: 100,
+      state: "cafe",
+      node: 0,
+      prev: 0,
+      see: 0,
+      cd: 0,
+      phase: 0,
+      deadT: 0,
+      flash: 0,
+      car: null,
+      aiT: 9999,
+      robbedCd: 0,
+    };
+    barman.group.position.set(barman.x, 0, barman.z);
+    barman.group.rotation.y = barman.yaw + Math.PI;
+    this.scene.add(barman.group);
+    this.npcs.push(barman);
   }
 
   private spawnOne(kind: "hostile" | "civil") {
@@ -1033,6 +1072,7 @@ export class PortGame {
       flash: 0,
       car: null,
       aiT: startInCafe ? 5 + (idx % 3) * 5 : 4 + Math.random() * 6,
+      robbedCd: 0,
     };
     npc.group.position.set(npc.x, 0, npc.z);
     this.scene.add(npc.group);
@@ -1126,22 +1166,31 @@ export class PortGame {
         wx /= wish;
         wz /= wish;
       }
-      const top = wish > 1e-4 ? (sprint ? 7.8 : 4.6) : 0;
-      const accel = top > 0 ? 25 : 18;
-      this.vx = approach(this.vx, wx * top, accel * dt);
-      this.vz = approach(this.vz, wz * top, accel * dt);
-      this.x += this.vx * dt;
-      this.z += this.vz * dt;
-      const solved = resolveCircle(this.x, this.z, 0.42, this.colliders);
-      this.x = clamp(solved.x, -WORLD + 3, WORLD - 3);
-      this.z = clamp(solved.z, -WORLD + 3, WORLD - 3);
-      const speed = Math.hypot(this.vx, this.vz);
-      if (speed > 1.4) {
-        this.bob += dt * speed * 2.15;
-        this.stepT -= dt;
-        if (this.stepT <= 0) {
-          this.stepT = sprint ? 0.32 : 0.46;
-          this.audio.step();
+      if (this.seated) {
+        this.vx = 0;
+        this.vz = 0;
+        if (Math.abs(forward) > 0.2 || Math.abs(strafe) > 0.2) {
+          this.seated = false;
+          this.emitSoon = true;
+        }
+      } else {
+        const top = wish > 1e-4 ? (sprint ? 7.8 : 4.6) : 0;
+        const accel = top > 0 ? 25 : 18;
+        this.vx = approach(this.vx, wx * top, accel * dt);
+        this.vz = approach(this.vz, wz * top, accel * dt);
+        this.x += this.vx * dt;
+        this.z += this.vz * dt;
+        const solved = resolveCircle(this.x, this.z, 0.42, this.colliders);
+        this.x = clamp(solved.x, -WORLD + 3, WORLD - 3);
+        this.z = clamp(solved.z, -WORLD + 3, WORLD - 3);
+        const speed = Math.hypot(this.vx, this.vz);
+        if (speed > 1.4) {
+          this.bob += dt * speed * 2.15;
+          this.stepT -= dt;
+          if (this.stepT <= 0) {
+            this.stepT = sprint ? 0.32 : 0.46;
+            this.audio.step();
+          }
         }
       }
     }
@@ -1308,6 +1357,15 @@ export class PortGame {
   }
 
   private tryFire(edge: boolean) {
+    if (this.dialogue) return;
+    if (!this.weaponOut) {
+      if (edge) {
+        this.message = "Arme dans la poche · Appuie sur H pour sortir";
+        this.msgT = 1.6;
+        this.emitSoon = true;
+      }
+      return;
+    }
     const index = this.weaponIndex;
     const weapon = WEAPONS[index];
     if (this.cooldown > 0) return;
@@ -1464,6 +1522,14 @@ export class PortGame {
     const fz = -Math.cos(npc.yaw);
     const dot = (dx / dist) * fx + (dz / dist) * fz;
     const see = dist < 32 && dot > 0.34 && losClear(npc.x, npc.z, this.x, this.z, this.los);
+    if (npc.robbedCd > 0) npc.robbedCd = Math.max(0, npc.robbedCd - dt);
+    if (npc.isBarman) {
+      npc.x = CAFE.barmanX;
+      npc.z = CAFE.barmanZ;
+      npc.state = "cafe";
+      this.faceToward(npc, this.x, this.z, dt, 3);
+      return;
+    }
     if (npc.kind === "hostile") {
       if (see) {
         npc.see = 2.6;
@@ -1898,7 +1964,8 @@ export class PortGame {
       const bob = Math.sin(this.bob) * Math.min(1, speed / 4) * 0.018;
       const sx = Math.sin(this.shakeT * 42) * this.shake;
       const sy = Math.cos(this.shakeT * 37) * this.shake;
-      this.camera.position.set(this.x + sx, 1.64 + bob + sy, this.z);
+      const eyeH = this.seated ? 1.12 : 1.64;
+      this.camera.position.set(this.x + sx, eyeH + bob + sy, this.z);
       const kick = this.mode === "dead" ? -0.45 : 0;
       this.euler.set(this.pitch + this.visualRecoil + kick, this.yaw, sx * 0.4, "YXZ");
       this.camera.quaternion.setFromEuler(this.euler);
@@ -1910,10 +1977,24 @@ export class PortGame {
     }
 
     const weapon = this.weaponIndex;
-    const showGun = this.mode !== "menu" && !this.riding;
+    const showGun = this.mode !== "menu" && !this.riding && this.weaponOut;
     for (let i = 0; i < this.guns.length; i++) this.guns[i].visible = i === weapon && showGun;
     for (let i = 0; i < this.flashes.length; i++) {
-      this.flashes[i].visible = i === weapon && this.muzzle > 0 && this.mode === "play" && !this.riding;
+      this.flashes[i].visible = i === weapon && this.muzzle > 0 && this.mode === "play" && !this.riding && this.weaponOut;
+    }
+
+    // Réaction des bots si le joueur sort son arme à proximité
+    if (this.weaponWarnT > 0) this.weaponWarnT -= dt;
+    if (this.mode === "play" && !this.riding && this.weaponOut && this.weaponWarnT <= 0 && !this.dialogue) {
+      const scared = this.npcs.find(
+        (n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 6.5,
+      );
+      if (scared) {
+        this.weaponWarnT = 6.5;
+        this.message = `${scared.name} : « Hé ! Calme-toi, rengaine ton arme ! »`;
+        this.msgT = 3.2;
+        this.emitSoon = true;
+      }
     }
     this.swayX += (clamp(this.lookDx * 0.012, -1, 1) - this.swayX) * Math.min(1, dt * 10);
     this.swayY += (clamp(this.lookDy * 0.012, -1, 1) - this.swayY) * Math.min(1, dt * 10);
@@ -1936,7 +2017,7 @@ export class PortGame {
 
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    if (this.mode !== "menu" && !this.riding) {
+    if (this.mode !== "menu" && !this.riding && this.weaponOut) {
       this.renderer.clearDepth();
       this.renderer.render(this.viewScene, this.viewCamera);
     }
@@ -1965,16 +2046,22 @@ export class PortGame {
     const nearDoor = this.vehicleMode === "none" && distDoor < 3.4;
     const nearBot =
       this.vehicleMode === "none"
-        ? this.npcs.find((n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 2.8)
+        ? this.npcs.find((n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 3.0)
+        : undefined;
+    const nearSeat =
+      this.vehicleMode === "none" && !this.seated
+        ? CAFE_SEATS.find((s) => Math.hypot(s.x - this.x, s.z - this.z) < 1.8)
         : undefined;
 
     let vehiclePrompt = "";
-    if (this.vehicleMode === "car") vehiclePrompt = "F · DESCENDRE DE LA SUPERCAR";
+    if (this.seated) vehiclePrompt = "E · SE LEVER DE LA CHAISE";
+    else if (this.vehicleMode === "car") vehiclePrompt = "F · DESCENDRE DE LA SUPERCAR";
     else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · ÉJECTION PARACHUTE" : "F · DESCENDRE DE L'AVION";
     else if (nearDoor) vehiclePrompt = this.cafeDoorOpen ? "E · FERMER LA PORTE DU CAFÉ" : "E · OUVRIR LA PORTE DU CAFÉ";
+    else if (nearBot) vehiclePrompt = nearBot.isBarman ? "E · PARLER AU BARMAN RICO" : `E · DIALOGUER AVEC ${nearBot.name.toUpperCase()}`;
+    else if (nearSeat) vehiclePrompt = "E · S'ASSEOIR SUR LA CHAISE";
     else if (nearPlane) vehiclePrompt = "F · PILOTER L'AVION";
     else if (nearCar) vehiclePrompt = "F · CONDUIRE LA SUPERCAR";
-    else if (nearBot) vehiclePrompt = `E · DISCUTER AVEC ${nearBot.name.toUpperCase()}`;
 
     const currentSpeed = this.vehicleMode === "plane" ? this.planeSpeed : this.vehicleMode === "car" ? this.carSpeed : 0;
     const kmh = Math.round(Math.abs(currentSpeed) * 3.6);
@@ -1992,6 +2079,10 @@ export class PortGame {
       ready: true,
       mode: this.mode,
       health: this.health,
+      money: this.money,
+      weaponOut: this.weaponOut,
+      seated: this.seated,
+      dialogue: this.dialogue,
       mag: this.mags[this.weaponIndex],
       magSize: weapon.mag,
       reserve: this.reserves[this.weaponIndex],
@@ -2048,17 +2139,39 @@ export class PortGame {
     }
     if (this.mode !== "play") return;
     if (event.repeat) return;
-    if (event.code === "KeyR" && !this.riding) this.startReload();
-    if (event.code === "Digit1" && !this.riding) this.switchTo(0);
-    if (event.code === "Digit2" && !this.riding) this.switchTo(1);
-    if (event.code === "Digit3" && !this.riding) this.switchTo(2);
-    if (event.code === "KeyF") this.toggleVehicle();
+    if (this.dialogue) {
+      if (event.code === "Escape" || event.code === "KeyE") {
+        this.closeDialogue();
+        return;
+      }
+      const num = event.code.startsWith("Digit") ? Number(event.code.slice(5)) : 0;
+      if (num >= 1 && num <= this.dialogue.choices.length) {
+        this.selectDialogue(this.dialogue.choices[num - 1].id);
+      }
+      return;
+    }
+    if (event.code === "KeyH" && !this.riding) {
+      this.weaponOut = !this.weaponOut;
+      this.message = this.weaponOut ? "Arme sortie (H pour rengainer)" : "Arme rengainée dans la poche";
+      this.msgT = 1.8;
+      this.emitSoon = true;
+    }
+    if (event.code === "KeyR" && !this.riding && this.weaponOut) this.startReload();
+    if (event.code === "Digit1" && !this.riding) { this.switchTo(0); this.weaponOut = true; }
+    if (event.code === "Digit2" && !this.riding) { this.switchTo(1); this.weaponOut = true; }
+    if (event.code === "Digit3" && !this.riding) { this.switchTo(2); this.weaponOut = true; }
+    if (event.code === "KeyF") { this.seated = false; this.toggleVehicle(); }
     if (event.code === "KeyE" && !this.riding) this.interactWorld();
     if (event.code === "Escape" && !this.locked) this.pause();
     if (event.code === "KeyM") this.toggleMute();
   };
 
   private interactWorld() {
+    if (this.seated) {
+      this.seated = false;
+      this.emitSoon = true;
+      return;
+    }
     const distDoor = Math.hypot(this.x - CAFE.doorX, this.z - CAFE.doorZ);
     if (distDoor < 3.4) {
       this.cafeDoorOpen = !this.cafeDoorOpen;
@@ -2069,14 +2182,130 @@ export class PortGame {
       return;
     }
     const nearBot = this.npcs.find(
-      (n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 2.8,
+      (n) => n.state !== "dead" && n.state !== "drive" && Math.hypot(n.x - this.x, n.z - this.z) < 3.0,
     );
     if (nearBot) {
-      const line = CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
-      this.message = `${nearBot.name} : « ${line} »`;
-      this.msgT = 3.5;
+      this.openDialogue(nearBot);
+      return;
+    }
+    const nearSeat = CAFE_SEATS.find((s) => Math.hypot(s.x - this.x, s.z - this.z) < 1.8);
+    if (nearSeat) {
+      this.seated = true;
+      this.x = nearSeat.x;
+      this.z = nearSeat.z;
+      this.yaw = nearSeat.yaw;
+      this.vx = 0;
+      this.vz = 0;
+      this.message = "Assis au Café Vice · E ou ZQSD pour se lever";
+      this.msgT = 2.4;
       this.emitSoon = true;
     }
+  }
+
+  private openDialogue(npc: Npc) {
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    if (npc.isBarman) {
+      this.dialogue = {
+        npcId: npc.id,
+        speaker: "Barman Rico",
+        role: "Barman · Café Vice",
+        text: this.weaponOut
+          ? "Hé ! Calme-toi et rengaine ton arme ! Qu'est-ce que je te sers ?"
+          : "Bienvenue au Café Vice ! Tu veux boire quelque chose ?",
+        choices: [
+          { id: "espresso", label: "Un espresso bien serré (5 $)" },
+          { id: "cocktail", label: "Un cocktail Vice City (12 $)" },
+          { id: "news", label: "Quoi de neuf en ville ?" },
+          { id: "bye", label: "Rien pour l'instant, merci." },
+        ],
+      };
+    } else {
+      this.dialogue = {
+        npcId: npc.id,
+        speaker: npc.name,
+        role: "Habitant de Vice City",
+        text: this.weaponOut
+          ? "Hé doucement ! Rengaine ton arme, calme-toi !"
+          : "Salut ! Belle journée à Vice City, tu veux discuter ?",
+        choices: [
+          { id: "chat", label: "Ça va ? Tu fais quoi aujourd'hui ?" },
+          { id: "stay", label: "Ne fais rien, reste calme ici !" },
+          { id: "rob", label: "Donne-moi ton argent ! (Voler)" },
+          { id: "bye", label: "À plus tard !" },
+        ],
+      };
+    }
+    this.emitSoon = true;
+  }
+
+  selectDialogue(choiceId: string) {
+    if (!this.dialogue) return;
+    const npc = this.npcs.find((n) => n.id === this.dialogue?.npcId);
+    if (choiceId === "bye") {
+      this.closeDialogue();
+      return;
+    }
+    if (!npc) {
+      this.closeDialogue();
+      return;
+    }
+    if (npc.isBarman) {
+      if (choiceId === "espresso") {
+        if (this.money < 5) {
+          this.dialogue = { ...this.dialogue, text: "Désolé chef, il te faut 5 $ pour un espresso !" };
+        } else {
+          this.money -= 5;
+          this.health = Math.min(100, this.health + 25);
+          this.audio.pickup();
+          this.dialogue = { ...this.dialogue, text: "Et voilà ton espresso bien chaud ! (+25 Santé, -5 $)" };
+        }
+      } else if (choiceId === "cocktail") {
+        if (this.money < 12) {
+          this.dialogue = { ...this.dialogue, text: "Le cocktail Vice City coûte 12 $, tu n'as pas assez !" };
+        } else {
+          this.money -= 12;
+          this.health = Math.min(100, this.health + 50);
+          this.audio.pickup();
+          this.dialogue = { ...this.dialogue, text: "Un cocktail tropical bien frais ! (+50 Santé, -12 $)" };
+        }
+      } else if (choiceId === "news") {
+        this.dialogue = {
+          ...this.dialogue,
+          text: "Les clients prennent souvent leurs voitures garées dehors pour faire le tour de la ville. Et le circuit Grand Prix est juste à côté !",
+        };
+      }
+    } else {
+      if (choiceId === "chat") {
+        const line = CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
+        this.dialogue = { ...this.dialogue, text: line };
+      } else if (choiceId === "stay") {
+        npc.state = "cafe";
+        npc.aiT = 12;
+        this.dialogue = { ...this.dialogue, text: "Ok, ok ! Je ne fais rien, je reste tranquille ici." };
+      } else if (choiceId === "rob") {
+        if (npc.robbedCd > 0) {
+          this.dialogue = { ...this.dialogue, text: "J'ai vraiment plus un sou sur moi, laisse-moi !" };
+        } else {
+          const stolen = 15 + Math.floor(Math.random() * 21);
+          this.money += stolen;
+          npc.robbedCd = 45;
+          npc.see = 3.5;
+          npc.state = "flee";
+          this.audio.pickup();
+          this.message = `Tu as volé ${stolen} $ à ${npc.name} !`;
+          this.msgT = 2.6;
+          this.closeDialogue();
+          return;
+        }
+      }
+    }
+    this.emitSoon = true;
+  }
+
+  closeDialogue() {
+    this.dialogue = null;
+    this.emitSoon = true;
+    this.tryLock();
   }
 
   private onKeyUp = (event: KeyboardEvent) => {
@@ -2094,7 +2323,7 @@ export class PortGame {
     const locked = document.pointerLockElement === this.canvas;
     const was = this.locked;
     this.locked = locked;
-    if (was && !locked && this.mode === "play" && !this.usesHandset()) this.pause();
+    if (was && !locked && this.mode === "play" && !this.usesHandset() && !this.dialogue) this.pause();
     this.emitSoon = true;
   };
 

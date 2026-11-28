@@ -2,10 +2,27 @@ export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car" | "cafe";
 
 export type Blip = { x: number; z: number; k: BlipKind };
 
+export type DialogueChoice = {
+  id: string;
+  label: string;
+};
+
+export type DialogueState = {
+  npcId: number;
+  speaker: string;
+  role: string;
+  text: string;
+  choices: DialogueChoice[];
+};
+
 export type HudSnapshot = {
   ready: boolean;
   mode: "menu" | "play" | "pause" | "dead";
   health: number;
+  money: number;
+  weaponOut: boolean;
+  seated: boolean;
+  dialogue: DialogueState | null;
   mag: number;
   magSize: number;
   reserve: number;
@@ -45,6 +62,10 @@ export const INITIAL_HUD: HudSnapshot = {
   ready: false,
   mode: "menu",
   health: 100,
+  money: 50,
+  weaponOut: false,
+  seated: false,
+  dialogue: null,
   mag: 12,
   magSize: 12,
   reserve: 60,

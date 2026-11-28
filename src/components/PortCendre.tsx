@@ -16,6 +16,8 @@ type Game = {
   requestReload: () => void;
   cycleWeapon: () => void;
   toggleVehicle: () => void;
+  selectDialogue: (choiceId: string) => void;
+  closeDialogue: () => void;
   destroy: () => void;
   audio: { resumeIfNeeded: () => void };
 };
@@ -173,7 +175,10 @@ export function PortCendre() {
         >
           <div className="min-w-0">
             <p className="font-display text-xs tracking-widest text-primary">VAGUE {String(hud.wave).padStart(2, "0")}</p>
-            <p className="font-display text-3xl leading-none">{hud.score}</p>
+            <div className="flex items-baseline gap-3">
+              <p className="font-display text-3xl leading-none">{hud.score}</p>
+              <p className="font-display text-xl leading-none text-emerald-400">{hud.money} $</p>
+            </div>
             {hud.riding && (
               <p className="mt-1 font-display text-2xl leading-none">
                 {hud.kmh}
@@ -287,17 +292,57 @@ export function PortCendre() {
       )}
 
       {hud.mode === "play" && !hud.riding && !compact && (
-        <div className="pointer-events-none absolute right-4 bottom-4 w-40 text-right">
-          <p className="font-display text-xs tracking-widest text-primary uppercase">{hud.weapon}</p>
+        <div className="pointer-events-none absolute right-4 bottom-4 w-48 text-right">
+          <p className="font-display text-xs tracking-widest text-primary uppercase">
+            {hud.weaponOut ? hud.weapon : `${hud.weapon} (EN POCHE)`}
+          </p>
           <p className="font-display text-4xl leading-none">
             {hud.mag}
             <span className="text-lg text-muted">/{hud.reserve}</span>
+          </p>
+          <p className="mt-1 text-[11px] tracking-wider text-muted uppercase">
+            {hud.weaponOut ? "H · Rengainer" : "H · Sortir l'arme"}
           </p>
           {hud.reloading > 0 && (
             <div className="mt-2 ml-auto h-1 w-full bg-border">
               <div className="h-full bg-primary" style={{ width: `${hud.reloading * 100}%` }} />
             </div>
           )}
+        </div>
+      )}
+
+      {hud.mode === "play" && hud.dialogue && (
+        <div
+          className="absolute inset-x-0 bottom-20 z-30 mx-auto max-w-lg border border-amber-500/40 bg-bg/92 p-4 shadow-2xl backdrop-blur-md"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="mb-1 flex items-center justify-between">
+            <div>
+              <p className="font-display text-sm tracking-widest text-amber-400 uppercase">{hud.dialogue.speaker}</p>
+              <p className="text-[11px] tracking-wider text-muted uppercase">{hud.dialogue.role}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => gameRef.current?.closeDialogue()}
+              className="border border-border px-2 py-0.5 text-xs text-muted hover:text-fg"
+            >
+              Échap · Fermer
+            </button>
+          </div>
+          <p className="my-3 border-l-2 border-amber-400 pl-3 text-sm text-fg">« {hud.dialogue.text} »</p>
+          <div className="flex flex-col gap-1.5">
+            {hud.dialogue.choices.map((c, idx) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => gameRef.current?.selectDialogue(c.id)}
+                className="flex items-center gap-2 border border-border bg-bg/70 px-3 py-1.5 text-left text-xs text-fg transition hover:border-amber-400 hover:bg-amber-500/15"
+              >
+                <span className="font-display text-amber-400">[{idx + 1}]</span>
+                <span>{c.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
