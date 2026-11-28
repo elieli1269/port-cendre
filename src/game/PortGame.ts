@@ -917,9 +917,7 @@ export class PortGame {
   }
 
   private spawnWave() {
-    const count = Math.min(10, 3 + this.wave);
-    for (let i = 0; i < count; i++) this.spawnOne("hostile");
-    while (this.alive("civil") < 3 && this.civilSpawned < 7) this.spawnOne("civil");
+    // Bots supprimés à la demande du joueur
   }
 
   private spawnOne(kind: "hostile" | "civil") {
@@ -1512,30 +1510,9 @@ export class PortGame {
     }
   }
 
-  private checkWave(dt: number) {
-    if (this.mode !== "play") return;
-    if (this.alive("hostile") > 0) return;
-    if (!this.cleared) {
-      this.cleared = true;
-      this.between = 3.3;
-      this.score += 200;
-      this.health = Math.min(100, this.health + 18);
-      this.message = "Secteur nettoyé";
-      this.msgT = 2.2;
-      this.noteBest();
-      this.audio.wave();
-      this.emitSoon = true;
-    }
-    this.between -= dt;
-    if (this.between > 0) return;
-    this.wave += 1;
-    this.cleared = false;
-    this.reap();
-    this.spawnWave();
-    this.invuln = Math.max(this.invuln, 1.1);
-    this.message = `Vague ${this.wave}`;
-    this.msgT = 2;
-    this.emitSoon = true;
+  private checkWave(_dt: number) {
+    // Pas de vagues de bots
+    return;
   }
 
   private reap() {

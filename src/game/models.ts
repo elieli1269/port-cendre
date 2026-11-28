@@ -246,63 +246,12 @@ export async function loadModelKit(): Promise<ModelKit> {
     }),
   );
 
-  // 5. Personnages 3D Rigged & Animés
+  // 5. Personnages 3D désactivés (bots supprimés)
   const hostiles: ActorTemplate[] = [];
   const civils: ActorTemplate[] = [];
-
-  try {
-    const soldierGltf = await gltf.loadAsync("./models/characters/Soldier.glb");
-    hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
-  } catch (err) {
-    console.warn("Soldier.glb non chargé:", err);
-  }
-
-  try {
-    const gangsterGltf = await gltf.loadAsync("./models/characters/gangster.glb");
-    hostiles.push(
-      prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
-        height: 1.82,
-        hideMeshes: [
-          "Sniper",
-          "SMG",
-          "RocketLauncher",
-          "Revolver",
-          "Revolver_Small",
-          "GrenadeLauncher",
-          "ShortCannon",
-          "Shotgun",
-          "Sniper_2",
-          "Shovel",
-          "Knife_2",
-          "Knife_1",
-        ],
-      }),
-    );
-  } catch (err) {
-    console.warn("gangster.glb non chargé:", err);
-  }
-
-  try {
-    const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
-    civils.push(
-      prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
-        height: 1.78,
-        hideMeshes: ["Sword"],
-      }),
-    );
-  } catch (err) {
-    console.warn("citizen.glb non chargé:", err);
-  }
-
-  let actor: THREE.Object3D | null = null;
-  let idle: THREE.AnimationClip | null = null;
-  let run: THREE.AnimationClip | null = null;
-
-  if (hostiles.length > 0) {
-    actor = hostiles[0].root;
-    idle = hostiles[0].idle;
-    run = hostiles[0].run;
-  }
+  const actor: THREE.Object3D | null = null;
+  const idle: THREE.AnimationClip | null = null;
+  const run: THREE.AnimationClip | null = null;
 
   return { cars, planes, buildings, palms, actor, clips: { idle, run }, hostiles, civils };
 }
