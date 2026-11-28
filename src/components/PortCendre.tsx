@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Crosshair, Heart, Pause, RotateCcw, Users, Volume2, VolumeX } from "lucide-react";
-import { BLOCKS, WORLD } from "@/game/layout";
+import { Crosshair, Heart, Pause, RotateCcw, Users, Volume2, VolumeX, Gauge, Compass } from "lucide-react";
+import { BLOCKS, WORLD, RACETRACK_PATH, AIRPORT } from "@/game/layout";
 import { INITIAL_HUD, type HudSnapshot } from "@/game/types";
 
 type Game = {
@@ -60,28 +60,66 @@ export function PortCendre() {
     if (!ctx) return;
     const size = canvas.width;
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = "#12161c";
+    ctx.fillStyle = "#16101c";
     ctx.fillRect(0, 0, size, size);
+
     const project = (x: number, z: number) =>
       [((x + WORLD) / (WORLD * 2)) * size, ((z + WORLD) / (WORLD * 2)) * size] as const;
+
+    // Tracé de la Piste de Course (Racetrack)
+    ctx.strokeStyle = "#4a5568";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    for (let i = 0; i < RACETRACK_PATH.length; i++) {
+      const [rx, ry] = project(RACETRACK_PATH[i].x, RACETRACK_PATH[i].z);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // Piste d'aviation (Airport Runway)
+    const [rwX1, rwY1] = project(AIRPORT.x - AIRPORT.width / 2, -AIRPORT.length / 2);
+    const [rwX2, rwY2] = project(AIRPORT.x + AIRPORT.width / 2, AIRPORT.length / 2);
+    ctx.fillStyle = "#2d3748";
+    ctx.fillRect(rwX1, rwY1, rwX2 - rwX1, rwY2 - rwY1);
+    ctx.strokeStyle = "#ecc94b";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(rwX1, rwY1, rwX2 - rwX1, rwY2 - rwY1);
+
+    // Bâtiments GTA 6 (Skyscrapers, Hotels, Villas)
     ctx.fillStyle = "#2c343e";
     for (const block of BLOCKS) {
       const [x, y] = project(block.x - block.hw, block.z - block.hd);
       const [x2, y2] = project(block.x + block.hw, block.z + block.hd);
-      ctx.fillRect(x, y, Math.max(1, x2 - x), Math.max(1, y2 - y));
+      ctx.fillRect(x, y, Math.max(2, x2 - x), Math.max(2, y2 - y));
     }
+
+    // Blips (avions, voitures, ennemis, medkits)
     for (const blip of hud.blips) {
       const [x, y] = project(blip.x, blip.z);
-      ctx.fillStyle = blip.k === "h" ? "#c44536" : blip.k === "m" ? "#e2a04a" : "#e7e1d6";
-      ctx.fillRect(x - 2, y - 2, 4, 4);
+      if (blip.k === "plane") {
+        ctx.fillStyle = "#f6e05e"; // Jaune avion
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (blip.k === "car") {
+        ctx.fillStyle = "#48bb78"; // Vert supercar
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+      } else {
+        ctx.fillStyle = blip.k === "h" ? "#e53e3e" : blip.k === "m" ? "#00f0ff" : "#e2e8f0";
+        ctx.fillRect(x - 2, y - 2, 4, 4);
+      }
     }
+
+    // Joueur (Curseur flèche)
     const [px, py] = project(hud.px, hud.pz);
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(-hud.pyaw);
-    ctx.fillStyle = "#e2a04a";
+    ctx.fillStyle = "#ff007f";
     ctx.beginPath();
-    ctx.moveTo(0, -6);
+    ctx.moveTo(0, -7);
     ctx.lineTo(4, 5);
     ctx.lineTo(0, 2.4);
     ctx.lineTo(-4, 5);
@@ -176,9 +214,42 @@ export function PortCendre() {
       )}
 
       {hud.message && hud.mode !== "menu" && (
-        <p className="pointer-events-none absolute top-44 left-1/2 w-52 -translate-x-1/2 text-center font-display text-sm tracking-widest text-primary uppercase">
+        <p className="pointer-events-none absolute top-40 left-1/2 w-72 -translate-x-1/2 text-center font-display text-base tracking-widest text-primary uppercase drop-shadow-md">
           {hud.message}
         </p>
+      )}
+
+      {/* Compteur Vitesse & Altimètre & Chrono Circuit (GTA 6 Style) */}
+      {hud.mode === "play" && hud.riding && (
+        <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center">
+          <div className="flex items-baseline gap-3">
+            <span className="font-display text-5xl leading-none tracking-wide text-fg drop-shadow-lg">
+              {hud.kmh}
+            </span>
+            <span className="font-display text-sm tracking-widest text-primary uppercase">km/h</span>
+            {hud.vehicle === "plane" && (
+              <span className="ml-4 font-display text-2xl text-cyan-400">
+                ALT {hud.altitude}<span className="text-xs text-muted">m</span>
+              </span>
+            )}
+          </div>
+          {hud.lapTime > 0 && (
+            <div className="mt-2 flex items-center gap-4 rounded-full border border-primary/40 bg-bg/80 px-4 py-1 text-xs tracking-wider">
+              <span className="text-primary font-bold">TOUR {hud.lapNumber}</span>
+              <span className="text-fg">{hud.lapTime.toFixed(1)}s</span>
+              {hud.bestLap > 0 && <span className="text-muted">RECORD: {hud.bestLap.toFixed(1)}s</span>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Invite d'action véhicule ([F] PILOTER L'AVION / [F] CONDUIRE LA SUPERCAR) */}
+      {hud.mode === "play" && hud.vehiclePrompt && (
+        <div className="pointer-events-none absolute bottom-32 left-1/2 -translate-x-1/2 animate-bounce rounded border border-primary bg-bg/90 px-4 py-2 text-center shadow-lg shadow-primary/20">
+          <p className="font-display text-sm tracking-widest text-primary uppercase font-bold">
+            {hud.vehiclePrompt}
+          </p>
+        </div>
       )}
 
       {hud.mode !== "menu" && !compact && (
@@ -194,19 +265,6 @@ export function PortCendre() {
             <div className={low ? "h-full bg-danger" : "h-full bg-primary"} style={{ width: `${Math.max(0, hud.health)}%` }} />
           </div>
         </div>
-      )}
-
-      {hud.mode === "play" && hud.riding && !compact && (
-        <p className="pointer-events-none absolute top-28 left-1/2 -translate-x-1/2 font-display text-5xl leading-none tracking-wide">
-          {hud.kmh}
-          <span className="ml-2 text-base text-muted">km/h</span>
-        </p>
-      )}
-
-      {hud.mode === "play" && hud.nearCar && !showTouch && (
-        <p className="pointer-events-none absolute bottom-36 left-1/2 -translate-x-1/2 font-display text-sm tracking-widest text-primary uppercase">
-          F · monter
-        </p>
       )}
 
       {hud.mode === "play" && !hud.riding && !compact && (
@@ -291,7 +349,7 @@ export function PortCendre() {
                 </button>
                 <TouchButton label="Charger" onClick={() => gameRef.current?.requestReload()} />
                 <TouchButton label="Arme" onClick={() => gameRef.current?.cycleWeapon()} />
-                <TouchButton label={hud.nearCar ? "Monter" : "Auto"} onClick={() => gameRef.current?.toggleVehicle()} />
+                <TouchButton label={hud.nearPlane ? "Avion" : hud.nearCar ? "Auto" : "Action"} onClick={() => gameRef.current?.toggleVehicle()} />
               </>
             )}
           </div>
@@ -300,26 +358,25 @@ export function PortCendre() {
 
       {hud.mode === "menu" && (
         <div className="absolute inset-0 flex items-end p-4 sm:items-center sm:p-10">
-          <aside className="w-full max-w-md border border-border bg-bg/95 p-6 sm:p-8">
-            <p className="font-display text-xs tracking-widest text-primary">QUARTIER DE NUIT</p>
-            <h1 className="mt-2 font-display text-5xl leading-none tracking-wide sm:text-6xl">PORT-CENDRE</h1>
-            <p className="mt-4 max-w-sm text-base leading-relaxed text-muted">
-              Une berline sur le quai, des rues mouillées, des brassards ambre. Tu conduis, tu descends, tu tires.
+          <aside className="w-full max-w-lg border border-border bg-bg/95 p-6 sm:p-8 backdrop-blur-md">
+            <p className="font-display text-xs tracking-widest text-primary">VICE CITY · GTA 6 EDITION</p>
+            <h1 className="mt-2 font-display text-5xl leading-none tracking-wide sm:text-6xl text-fg">PORT-CENDRE</h1>
+            <p className="mt-4 max-w-md text-base leading-relaxed text-muted">
+              Circuit Grand Prix avec vibreurs & supercars Ferrari, Piste d'aviation avec avions de voltige pilotables, Gratte-ciels néon et villas bord de mer. Conduis, vole, pilote !
             </p>
             <ul className="mt-5 space-y-2 text-sm text-fg">
-              <li>Stick gauche : accélérer, freiner, tourner. Ou les boutons Gaz et Frein.</li>
-              <li>Glisse l’écran pour regarder. Sortir, puis Tir.</li>
-              <li>Clavier : WASD, A gauche, D droite, F pour descendre.</li>
+              <li>🏎️ <span className="text-primary font-semibold">Supercars :</span> W/S accélérer/freiner, A/D braquer, Espace pour drifter !</li>
+              <li>✈️ <span className="text-primary font-semibold">Avion :</span> W gaz sur piste, Espace pour cabrer & décoller, A/D roulis en l'air.</li>
+              <li>🔄 <span className="text-primary font-semibold">Touche F :</span> Entrer ou sortir de la supercar ou de l'avion (parachute en altitude !).</li>
             </ul>
-            <p className="mt-4 text-xs text-muted">Fiction originale. Épargne les civils — un civil abattu retire des points.</p>
-            {hud.best > 0 && <p className="mt-3 font-display text-sm tracking-widest text-primary">RECORD {hud.best}</p>}
+            {hud.bestLap > 0 && <p className="mt-3 font-display text-sm tracking-widest text-primary">RECORD DU TOUR {hud.bestLap}s</p>}
             {fail && <p className="mt-3 text-sm text-danger">{fail}</p>}
             {hud.ready ? (
-              <button type="button" className="mt-6 bg-primary px-5 py-3 font-display text-sm tracking-widest text-bg uppercase" onClick={enter}>
-                Prendre le volant
+              <button type="button" className="mt-6 bg-primary px-6 py-3 font-display text-sm tracking-widest text-bg uppercase font-bold hover:brightness-110 transition" onClick={enter}>
+                Lancer le moteur
               </button>
             ) : (
-              <p className="mt-6 font-display text-sm tracking-widest text-muted">Chargement du port…</p>
+              <p className="mt-6 font-display text-sm tracking-widest text-muted">Chargement de la ville, des bolides et des avions…</p>
             )}
           </aside>
         </div>

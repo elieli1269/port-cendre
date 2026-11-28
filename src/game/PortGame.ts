@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { makeActor, setActorRoster, setActorTemplate, upgradeActor, type ActorVisual } from "@/game/actors";
-import { applyCityModels, loadModels } from "@/game/models";
+import { applyCityModels, loadModels, fitPlane } from "@/game/models";
 import { GameAudio } from "@/game/audio";
 import type { HudSnapshot } from "@/game/types";
 import { WEAPONS, createGuns } from "@/game/weapons";
 import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, type Medkit, type NavNode } from "@/game/world";
+import { RACETRACK_CHECKPOINTS, AIRPORT, WORLD } from "@/game/layout";
 
 type Mode = HudSnapshot["mode"];
 
@@ -163,13 +164,34 @@ export class PortGame {
   private dead = false;
   private readonly coarse: boolean;
   private riding = false;
-  private carX = 0;
-  private carZ = 22;
+  private vehicleMode: "none" | "car" | "plane" = "car";
+  private carX = -44;
+  private carZ = 32;
   private carYaw = 0;
   private carSpeed = 0;
   private carSpin = 0;
   private readonly car: THREE.Group;
   private readonly carWheels: THREE.Mesh[] = [];
+
+  // Avion Pilotable GTA 6 (Aircraft simulation)
+  private planeX = AIRPORT.planeSpawn.x;
+  private planeY = 0;
+  private planeZ = AIRPORT.planeSpawn.z;
+  private planeYaw = 0;
+  private planePitch = 0;
+  private planeRoll = 0;
+  private planeSpeed = 0;
+  private planeVy = 0;
+  private propellerSpin = 0;
+  private readonly plane: THREE.Group;
+  private propellerMesh: THREE.Object3D | null = null;
+
+  // Chrono et Checkpoints Circuit de course
+  private lapTime = 0;
+  private bestLapTime = 0;
+  private lapNumber = 1;
+  private nextCp = 0;
+  private vehiclePrompt = "";
 
   constructor(canvas: HTMLCanvasElement, hooks: { onHud: (hud: HudSnapshot) => void }) {
     this.canvas = canvas;
@@ -186,10 +208,10 @@ export class PortGame {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.autoClear = false;
-    this.renderer.setClearColor(0x10151c, 1);
+    this.renderer.setClearColor(0x28162e, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 
-    this.camera = new THREE.PerspectiveCamera(78, 1, 0.08, 180);
+    this.camera = new THREE.PerspectiveCamera(78, 1, 0.08, 220);
     this.viewCamera = new THREE.PerspectiveCamera(70, 1, 0.05, 8);
     this.viewScene.add(this.viewCamera);
     const viewKey = new THREE.DirectionalLight(0xfff2df, 2.4);
@@ -210,15 +232,24 @@ export class PortGame {
     this.nav = city.nav;
     this.medkits = city.medkits;
     this.rain = city.rain;
+
     this.car = this.buildCar();
     this.scene.add(this.car);
     this.placeCar();
+
+    this.plane = this.buildPlane();
+    this.scene.add(this.plane);
+    this.placePlane();
+
     void loadModels()
       .then((kit) => {
         if (this.dead) return;
         applyCityModels(this.scene, kit);
-        const sports = kit.cars["ferrari"] ?? kit.cars["SportsCar"] ?? kit.cars["sedan-sports"];
+        const sports = kit.cars["ferrari"] ?? kit.cars["SportsCar2"] ?? kit.cars["SportsCar"];
         if (sports) this.mountDriveCar(sports);
+        const flyable = kit.planes["SmallPlane"] ?? kit.planes["PrivatePlane"];
+        if (flyable) this.mountPlane(flyable);
+
         if ((kit.hostiles && kit.hostiles.length > 0) || (kit.civils && kit.civils.length > 0)) {
           setActorRoster({ hostiles: kit.hostiles, civils: kit.civils });
           for (const npc of this.npcs) upgradeActor(npc, npc.kind);
@@ -383,30 +414,51 @@ export class PortGame {
 
   toggleVehicle() {
     if (this.mode !== "play") return;
-    if (this.riding) this.exitCar();
-    else this.enterCar(false);
+    if (this.vehicleMode === "car") {
+      this.exitCar();
+    } else if (this.vehicleMode === "plane") {
+      this.exitPlane();
+    } else {
+      const distCar = Math.hypot(this.x - this.carX, this.z - this.carZ);
+      const distPlane = Math.hypot(this.x - this.planeX, this.z - this.planeZ);
+      if (distPlane < 5.8 && distPlane < distCar && this.planeY < 2.5) {
+        this.enterPlane();
+      } else if (distCar < 5.0) {
+        this.enterCar(false);
+      } else {
+        this.message = "Trop loin d'un véhicule (Supercar ou Avion)";
+        this.msgT = 1.3;
+        this.emitSoon = true;
+      }
+    }
   }
 
   private forceRide(on: boolean) {
     if (this.mode !== "play") this.start();
     if (on) {
+      this.vehicleMode = "car";
       this.riding = true;
       this.x = this.carX;
       this.z = this.carZ;
       this.yaw = this.carYaw;
       this.vx = 0;
       this.vz = 0;
-    } else if (this.riding) this.exitCar();
+    } else if (this.vehicleMode === "car") {
+      this.exitCar();
+    } else if (this.vehicleMode === "plane") {
+      this.exitPlane();
+    }
   }
 
   private enterCar(force: boolean) {
     const dist = Math.hypot(this.x - this.carX, this.z - this.carZ);
-    if (!force && dist > 3.4) {
-      this.message = "Trop loin de la berline";
+    if (!force && dist > 5.0) {
+      this.message = "Trop loin de la supercar";
       this.msgT = 1.1;
       this.emitSoon = true;
       return;
     }
+    this.vehicleMode = "car";
     this.riding = true;
     this.carSpeed = 0;
     this.x = this.carX;
@@ -415,40 +467,81 @@ export class PortGame {
     this.vx = 0;
     this.vz = 0;
     this.pitch = 0;
-    this.message = "F pour descendre";
-    this.msgT = 1.4;
+    this.message = "Supercar : W gaz, A/D tourner, Espace drift, F descendre";
+    this.msgT = 2.2;
     this.emitSoon = true;
   }
 
   private exitCar() {
     const rx = Math.cos(this.carYaw);
     const rz = -Math.sin(this.carYaw);
+    this.vehicleMode = "none";
     this.riding = false;
     this.carSpeed = 0;
-    this.x = clamp(this.carX + rx * 2.5, -47.2, 47.2);
-    this.z = clamp(this.carZ + rz * 2.5, -47.2, 47.2);
+    this.x = clamp(this.carX + rx * 2.8, -WORLD + 4, WORLD - 4);
+    this.z = clamp(this.carZ + rz * 2.8, -WORLD + 4, WORLD - 4);
     this.yaw = this.carYaw;
     this.pitch = 0;
     this.vx = 0;
     this.vz = 0;
-    this.message = "À pied. F près de la voiture pour remonter.";
-    this.msgT = 1.6;
+    this.message = "À pied. F près d'une supercar ou de l'avion.";
+    this.msgT = 1.8;
     this.emitSoon = true;
     this.placeCar();
   }
 
+  private enterPlane() {
+    this.vehicleMode = "plane";
+    this.riding = true;
+    this.planeSpeed = 0;
+    this.x = this.planeX;
+    this.z = this.planeZ;
+    this.yaw = this.planeYaw;
+    this.vx = 0;
+    this.vz = 0;
+    this.pitch = this.planePitch;
+    this.message = "Avion : W gaz, Espace cabrer/décoller, A/D roulis, F sortir";
+    this.msgT = 2.8;
+    this.emitSoon = true;
+  }
+
+  private exitPlane() {
+    const airborne = this.planeY > 2.0;
+    this.vehicleMode = "none";
+    this.riding = false;
+    if (airborne) {
+      this.message = "Éjection en parachute ! Descente en cours...";
+      this.msgT = 2.5;
+      this.x = clamp(this.planeX, -WORLD + 4, WORLD - 4);
+      this.z = clamp(this.planeZ, -WORLD + 4, WORLD - 4);
+    } else {
+      const rx = Math.cos(this.planeYaw);
+      const rz = -Math.sin(this.planeYaw);
+      this.x = clamp(this.planeX + rx * 3.5, -WORLD + 4, WORLD - 4);
+      this.z = clamp(this.planeZ + rz * 3.5, -WORLD + 4, WORLD - 4);
+      this.message = "À pied. F pour remonter dans l'avion ou une supercar.";
+      this.msgT = 1.8;
+    }
+    this.yaw = this.planeYaw;
+    this.pitch = 0;
+    this.vx = 0;
+    this.vz = 0;
+    this.emitSoon = true;
+    this.placePlane();
+  }
+
   private buildCar() {
     const group = new THREE.Group();
-    const paint = new THREE.MeshStandardMaterial({ color: 0x8c2f24, metalness: 0.55, roughness: 0.32 });
+    const paint = new THREE.MeshStandardMaterial({ color: 0xcc1122, metalness: 0.72, roughness: 0.22 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x14181e, metalness: 0.4, roughness: 0.45 });
     const glass = new THREE.MeshStandardMaterial({
-      color: 0xb7d4e2,
-      metalness: 0.15,
+      color: 0x112233,
+      metalness: 0.85,
       roughness: 0.05,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.85,
     });
-    const lamp = new THREE.MeshStandardMaterial({ color: 0xfff1d2, emissive: 0xffe2a8, emissiveIntensity: 0.8, roughness: 0.3 });
+    const lamp = new THREE.MeshStandardMaterial({ color: 0xfff1d2, emissive: 0xffe2a8, emissiveIntensity: 1.5, roughness: 0.3 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.46, 4.25), paint);
     body.position.y = 0.58;
     const skirt = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.16, 4.05), dark);
@@ -491,7 +584,7 @@ export class PortGame {
     const model = template.clone(true);
     const measured = new THREE.Box3().setFromObject(template);
     const size = measured.getSize(new THREE.Vector3());
-    const scale = 4.15 / Math.max(size.z, size.x, 0.01);
+    const scale = 4.3 / Math.max(size.z, size.x, 0.01);
     model.scale.setScalar(scale);
     model.rotation.y = Math.PI;
     model.position.y = -measured.min.y * scale;
@@ -502,23 +595,203 @@ export class PortGame {
       this.carWheels.push(obj as THREE.Mesh);
     });
 
-    // Projecteurs de phares avant de nuit
-    const headL = new THREE.SpotLight(0xfff2d8, 20, 36, Math.PI / 4.2, 0.4, 1.2);
+    // Projecteurs de phares avant
+    const headL = new THREE.SpotLight(0xfff5e0, 24, 45, Math.PI / 4.2, 0.4, 1.2);
     headL.position.set(-0.65, 0.7, -2.1);
-    headL.target.position.set(-0.65, 0.2, -22);
-    const headR = new THREE.SpotLight(0xfff2d8, 20, 36, Math.PI / 4.2, 0.4, 1.2);
+    headL.target.position.set(-0.65, 0.2, -25);
+    const headR = new THREE.SpotLight(0xfff5e0, 24, 45, Math.PI / 4.2, 0.4, 1.2);
     headR.position.set(0.65, 0.7, -2.1);
-    headR.target.position.set(0.65, 0.2, -22);
+    headR.target.position.set(0.65, 0.2, -25);
     this.car.add(headL, headL.target, headR, headR.target);
 
-    // Feux arrière rouges de nuit
-    const tailL = new THREE.PointLight(0xff1808, 2.5, 6, 2);
+    // Feux arrière rouges néon
+    const tailL = new THREE.PointLight(0xff1808, 3, 8, 2);
     tailL.position.set(-0.65, 0.7, 2.1);
-    const tailR = new THREE.PointLight(0xff1808, 2.5, 6, 2);
+    const tailR = new THREE.PointLight(0xff1808, 3, 8, 2);
     tailR.position.set(0.65, 0.7, 2.1);
     this.car.add(tailL, tailR);
 
     this.placeCar();
+  }
+
+  private buildPlane(): THREE.Group {
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x00d4ff, metalness: 0.6, roughness: 0.25 });
+    const wingMat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.4, roughness: 0.3 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x141820, metalness: 0.8, roughness: 0.2 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x112233, metalness: 0.9, roughness: 0.1, transparent: true, opacity: 0.85 });
+
+    // Fuselage
+    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.35, 6.2, 12), bodyMat);
+    fuselage.rotation.x = Math.PI / 2;
+    fuselage.position.y = 1.1;
+    group.add(fuselage);
+
+    // Ailes (envergure 7.5m)
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.08, 1.4), wingMat);
+    wings.position.set(0, 1.15, 0.2);
+    group.add(wings);
+
+    // Dérive verticale & empennage horizontal
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.3, 1.1), bodyMat);
+    tailFin.position.set(0, 1.75, 2.7);
+    const elevators = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.06, 0.8), wingMat);
+    elevators.position.set(0, 1.25, 2.8);
+    group.add(tailFin, elevators);
+
+    // Verrière cockpit
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 10), canopyMat);
+    canopy.scale.set(1, 1.2, 1.8);
+    canopy.position.set(0, 1.5, -0.4);
+    group.add(canopy);
+
+    // Hélice avant (Propeller)
+    const propGroup = new THREE.Group();
+    propGroup.position.set(0, 1.1, -3.15);
+    const spinner = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.45, 12), darkMat);
+    spinner.rotation.x = -Math.PI / 2;
+    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.04), darkMat);
+    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 0.04), darkMat);
+    propGroup.add(spinner, blade1, blade2);
+    group.add(propGroup);
+    this.propellerMesh = propGroup;
+
+    // Feux d'ailes
+    const redLight = new THREE.PointLight(0xff0044, 2, 8, 2);
+    redLight.position.set(-3.75, 1.15, 0.2);
+    const greenLight = new THREE.PointLight(0x00ff66, 2, 8, 2);
+    greenLight.position.set(3.75, 1.15, 0.2);
+    group.add(redLight, greenLight);
+
+    return group;
+  }
+
+  private placePlane() {
+    this.plane.position.set(this.planeX, this.planeY, this.planeZ);
+    this.plane.rotation.order = "YXZ";
+    this.plane.rotation.y = this.planeYaw;
+    this.plane.rotation.x = this.planePitch;
+    this.plane.rotation.z = this.planeRoll;
+  }
+
+  private mountPlane(template: THREE.Object3D) {
+    this.plane.clear();
+    const model = template.clone(true);
+    fitPlane(model, 7.8);
+    model.rotation.y = Math.PI;
+    this.plane.add(model);
+
+    this.propellerMesh = null;
+    model.traverse((obj) => {
+      const name = obj.name.toLowerCase();
+      if (name.includes("propeller") || name.includes("rotor") || name.includes("prop")) {
+        this.propellerMesh = obj;
+      }
+    });
+    if (!this.propellerMesh) {
+      const disc = new THREE.Mesh(
+        new THREE.RingGeometry(0.1, 1.0, 16),
+        new THREE.MeshBasicMaterial({ color: 0xcccccc, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
+      );
+      disc.position.set(0, 1.1, -2.5);
+      this.plane.add(disc);
+      this.propellerMesh = disc;
+    }
+
+    const leftWing = new THREE.PointLight(0xff0033, 2, 10, 2);
+    leftWing.position.set(-3.8, 1.0, 0);
+    const rightWing = new THREE.PointLight(0x00ff55, 2, 10, 2);
+    rightWing.position.set(3.8, 1.0, 0);
+    this.plane.add(leftWing, rightWing);
+
+    this.placePlane();
+  }
+
+  private simFlight(dt: number, down: (code: string) => boolean) {
+    let throttle = (down("KeyW") || down("ArrowUp") ? 1 : 0) - (down("KeyS") || down("ArrowDown") ? 1 : 0);
+    if (!this.forcedKeys) {
+      if (Math.abs(this.touchY) > 0.1) throttle = this.touchY;
+      if (this.pedalGas) throttle = 1;
+      if (this.pedalBrake) throttle = -1;
+    }
+
+    let steer = 0;
+    if (down("KeyA") || down("ArrowLeft")) steer += 1;
+    if (down("KeyD") || down("ArrowRight")) steer -= 1;
+    if (!this.forcedKeys && Math.abs(this.touchX) > 0.1) steer = -this.touchX;
+
+    const airborne = this.planeY > 0.15;
+
+    if (throttle > 0.05) {
+      this.planeSpeed = approach(this.planeSpeed, 56, 18 * dt); // ~200 km/h
+    } else if (throttle < -0.05) {
+      this.planeSpeed = approach(this.planeSpeed, 0, 15 * dt);
+    } else {
+      this.planeSpeed = approach(this.planeSpeed, airborne ? 24 : 0, (airborne ? 3 : 8) * dt);
+    }
+
+    if (!airborne) {
+      this.planePitch = 0;
+      this.planeRoll = 0;
+      this.planeYaw += steer * 1.6 * clamp(this.planeSpeed / 8, 0.2, 1) * dt;
+
+      if (this.planeSpeed > 12 && (down("Space") || down("KeyS") || this.pedalGas)) {
+        this.planeVy = 5.2;
+        this.planePitch = 0.18;
+      }
+    } else {
+      this.planeRoll = approach(this.planeRoll, -steer * 0.72, 4.5 * dt);
+      this.planeYaw += Math.sin(this.planeRoll) * 1.9 * dt;
+
+      let pitchCmd = 0;
+      if (down("Space") || down("KeyS")) pitchCmd += 1;
+      if (down("KeyW")) pitchCmd -= 1;
+      this.planePitch = approach(this.planePitch, pitchCmd * 0.55, 3.2 * dt);
+
+      const targetVy = Math.sin(this.planePitch) * this.planeSpeed;
+      const lift = Math.min(14, (this.planeSpeed / 22) * 9.8);
+      this.planeVy = approach(this.planeVy, targetVy + (lift - 9.8) * 0.6, 8 * dt);
+    }
+
+    const cosPitch = Math.cos(this.planePitch);
+    const fx = -Math.sin(this.planeYaw) * cosPitch;
+    const fy = Math.sin(this.planePitch);
+    const fz = -Math.cos(this.planeYaw) * cosPitch;
+
+    this.planeX += fx * this.planeSpeed * dt;
+    this.planeZ += fz * this.planeSpeed * dt;
+    if (airborne || this.planeVy > 0) {
+      this.planeY += this.planeVy * dt;
+    }
+
+    if (this.planeY <= 0.05) {
+      this.planeY = 0;
+      this.planeVy = 0;
+      this.planePitch = 0;
+      this.planeRoll = 0;
+    }
+
+    if (this.planeY > 120) {
+      this.planeY = 120;
+      this.planeVy = 0;
+    }
+
+    this.planeX = clamp(this.planeX, -WORLD + 4, WORLD - 4);
+    this.planeZ = clamp(this.planeZ, -WORLD + 4, WORLD - 4);
+
+    this.x = this.planeX;
+    this.z = this.planeZ;
+    this.yaw = this.planeYaw;
+    this.pitch = this.planePitch;
+    this.vx = fx * this.planeSpeed;
+    this.vz = fz * this.planeSpeed;
+
+    this.propellerSpin += (this.planeSpeed + 15) * dt * 32;
+    if (this.propellerMesh) {
+      this.propellerMesh.rotation.z = this.propellerSpin;
+    }
+
+    this.placePlane();
   }
 
   private simDrive(dt: number, down: (code: string) => boolean) {
@@ -526,6 +799,8 @@ export class PortGame {
     let steer = 0;
     if (down("KeyA") || down("ArrowLeft")) steer += 1;
     if (down("KeyD") || down("ArrowRight")) steer -= 1;
+    const drift = down("Space");
+
     if (!this.forcedKeys) {
       throttle = clamp(throttle + this.touchY, -1, 1);
       steer = clamp(steer - this.touchX, -1, 1);
@@ -533,38 +808,40 @@ export class PortGame {
       if (this.pedalBrake) throttle = Math.min(throttle, -1);
     }
     const drive = clamp(throttle, -1, 1);
-    if (drive > 0.05) this.carSpeed = approach(this.carSpeed, 14, 16 * dt);
-    else if (drive < -0.05) this.carSpeed = approach(this.carSpeed, -6, 20 * dt);
-    else this.carSpeed = approach(this.carSpeed, 0, 9 * dt);
+    if (drive > 0.05) this.carSpeed = approach(this.carSpeed, 46, 26 * dt);
+    else if (drive < -0.05) this.carSpeed = approach(this.carSpeed, -12, 22 * dt);
+    else this.carSpeed = approach(this.carSpeed, 0, 8 * dt);
 
-    const speedFactor = clamp(Math.abs(this.carSpeed) / 6, 0.25, 1);
+    const speedFactor = clamp(Math.abs(this.carSpeed) / 10, 0.25, 1);
     const reverse = this.carSpeed >= 0 ? 1 : -1;
-    this.carYaw += steer * 2.15 * speedFactor * reverse * dt;
+    const steerMultiplier = drift ? 3.8 : 2.4;
+    this.carYaw += steer * steerMultiplier * speedFactor * reverse * dt;
+    if (drift) this.carSpeed *= 0.988;
 
     const fx = -Math.sin(this.carYaw);
     const fz = -Math.cos(this.carYaw);
     const nextX = this.carX + fx * this.carSpeed * dt;
     const nextZ = this.carZ + fz * this.carSpeed * dt;
-    const solved = resolveCircle(nextX, nextZ, 1.15, this.colliders);
+    const solved = resolveCircle(nextX, nextZ, 1.25, this.colliders);
     if (Math.hypot(solved.x - nextX, solved.z - nextZ) > 0.03) this.carSpeed *= -0.3;
-    this.carX = clamp(solved.x, -46.5, 46.5);
-    this.carZ = clamp(solved.z, -46.5, 46.5);
+    this.carX = clamp(solved.x, -WORLD + 4, WORLD - 4);
+    this.carZ = clamp(solved.z, -WORLD + 4, WORLD - 4);
     this.x = this.carX;
     this.z = this.carZ;
     this.yaw = this.carYaw;
     this.pitch = approach(this.pitch, 0, dt * 5);
     this.vx = fx * this.carSpeed;
     this.vz = fz * this.carSpeed;
-    this.carSpin += this.carSpeed * dt * 1.6;
+    this.carSpin += this.carSpeed * dt * 2.2;
     for (const wheel of this.carWheels) {
-      if (wheel.userData.spin) wheel.rotateX(this.carSpeed * dt * 1.6);
+      if (wheel.userData.spin) wheel.rotateX(this.carSpeed * dt * 2.2);
     }
     this.placeCar();
 
     if (Math.abs(this.carSpeed) > 6) {
       for (const npc of this.npcs) {
         if (npc.state === "dead" || npc.flash > 0.2) continue;
-        if (Math.hypot(npc.x - this.carX, npc.z - this.carZ) < 1.75) this.damageNpc(npc, 45, true);
+        if (Math.hypot(npc.x - this.carX, npc.z - this.carZ) < 2.0) this.damageNpc(npc, 55, true);
       }
     }
   }
@@ -573,8 +850,8 @@ export class PortGame {
     for (const npc of this.npcs) this.scene.remove(npc.group);
     this.npcs.length = 0;
     this.civilSpawned = 0;
-    this.x = SPAWN.x;
-    this.z = SPAWN.z;
+    this.x = -44;
+    this.z = 32;
     this.vx = 0;
     this.vz = 0;
     this.yaw = 0;
@@ -599,16 +876,34 @@ export class PortGame {
     this.mouseFire = false;
     this.touchFire = false;
     this.tapFire = false;
-    this.carX = 0;
-    this.carZ = 22;
+
+    // Voitures & Avions
+    this.carX = -44;
+    this.carZ = 32;
     this.carYaw = 0;
     this.carSpeed = 0;
     this.carSpin = 0;
+
+    this.planeX = AIRPORT.planeSpawn.x;
+    this.planeY = 0;
+    this.planeZ = AIRPORT.planeSpawn.z;
+    this.planeYaw = 0;
+    this.planePitch = 0;
+    this.planeRoll = 0;
+    this.planeSpeed = 0;
+    this.planeVy = 0;
+
+    this.vehicleMode = "car";
     this.riding = true;
     this.x = this.carX;
     this.z = this.carZ;
     this.yaw = this.carYaw;
+    this.lapTime = 0;
+    this.nextCp = 0;
+
     this.placeCar();
+    this.placePlane();
+
     for (const kit of this.medkits) {
       kit.ready = true;
       kit.timer = 0;
@@ -712,7 +1007,9 @@ export class PortGame {
   private simPlay(dt: number) {
     this.invuln = Math.max(0, this.invuln - dt);
     const down = (code: string) => (this.forcedKeys ? this.forcedKeys.has(code) : this.liveKeys.has(code));
-    if (this.riding) {
+    if (this.vehicleMode === "plane") {
+      this.simFlight(dt, down);
+    } else if (this.vehicleMode === "car") {
       this.simDrive(dt, down);
     } else {
       let forward = (down("KeyW") || down("ArrowUp") ? 1 : 0) - (down("KeyS") || down("ArrowDown") ? 1 : 0);
@@ -735,15 +1032,15 @@ export class PortGame {
         wx /= wish;
         wz /= wish;
       }
-      const top = wish > 1e-4 ? (sprint ? 7.5 : 4.55) : 0;
-      const accel = top > 0 ? 24 : 18;
+      const top = wish > 1e-4 ? (sprint ? 7.8 : 4.6) : 0;
+      const accel = top > 0 ? 25 : 18;
       this.vx = approach(this.vx, wx * top, accel * dt);
       this.vz = approach(this.vz, wz * top, accel * dt);
       this.x += this.vx * dt;
       this.z += this.vz * dt;
       const solved = resolveCircle(this.x, this.z, 0.42, this.colliders);
-      this.x = clamp(solved.x, -47.2, 47.2);
-      this.z = clamp(solved.z, -47.2, 47.2);
+      this.x = clamp(solved.x, -WORLD + 3, WORLD - 3);
+      this.z = clamp(solved.z, -WORLD + 3, WORLD - 3);
       const speed = Math.hypot(this.vx, this.vz);
       if (speed > 1.4) {
         this.bob += dt * speed * 2.15;
@@ -753,6 +1050,35 @@ export class PortGame {
           this.audio.step();
         }
       }
+    }
+
+    // Gestion du circuit de course et chronométrage
+    if (this.vehicleMode !== "none") {
+      const cp = RACETRACK_CHECKPOINTS[this.nextCp];
+      if (cp) {
+        const dist = Math.hypot(this.x - cp.x, this.z - cp.z);
+        if (dist < cp.r + 4) {
+          this.nextCp = (this.nextCp + 1) % RACETRACK_CHECKPOINTS.length;
+          if (this.nextCp === 0) {
+            if (this.lapTime > 6) {
+              if (this.bestLapTime === 0 || this.lapTime < this.bestLapTime) {
+                this.bestLapTime = this.lapTime;
+                this.message = `RECORD DU CIRCUIT ! ${this.lapTime.toFixed(1)}s`;
+              } else {
+                this.message = `TOUR ${this.lapNumber} BOUCLÉ : ${this.lapTime.toFixed(1)}s`;
+              }
+              this.lapNumber++;
+              this.lapTime = 0;
+              this.msgT = 3.2;
+              this.audio.hit();
+            }
+          } else {
+            this.message = `CHECKPOINT ${this.nextCp}/${RACETRACK_CHECKPOINTS.length}`;
+            this.msgT = 1.0;
+          }
+        }
+      }
+      this.lapTime += dt;
     }
 
     const held = this.mouseFire || this.touchFire;
@@ -1305,18 +1631,36 @@ export class PortGame {
       this.attr += dt * 0.08;
       this.camera.position.set(Math.sin(this.attr) * 24, 8.5 + Math.sin(this.attr * 0.6) * 1.4, Math.cos(this.attr) * 18 + 8);
       this.camera.lookAt(0, 2.2, -8);
-    } else if (this.riding) {
+    } else if (this.vehicleMode === "plane") {
+      const cosPitch = Math.cos(this.planePitch);
+      const fx = -Math.sin(this.planeYaw) * cosPitch;
+      const fy = Math.sin(this.planePitch);
+      const fz = -Math.cos(this.planeYaw) * cosPitch;
+      const desiredX = this.planeX - fx * 11.5;
+      const desiredY = this.planeY + 3.8 - fy * 3.2;
+      const desiredZ = this.planeZ - fz * 11.5;
+      const k = Math.min(1, dt * 6.5);
+      this.camera.position.x += (desiredX - this.camera.position.x) * k;
+      this.camera.position.y += (desiredY - this.camera.position.y) * k;
+      this.camera.position.z += (desiredZ - this.camera.position.z) * k;
+      this.camera.lookAt(this.planeX + fx * 4, this.planeY + 1.2, this.planeZ + fz * 4);
+      const targetFov = 72 + Math.min(22, this.planeSpeed * 0.35);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = approach(this.camera.fov, targetFov, dt * 20);
+        this.camera.updateProjectionMatrix();
+      }
+    } else if (this.vehicleMode === "car") {
       const fx = -Math.sin(this.carYaw);
       const fz = -Math.cos(this.carYaw);
-      const desiredX = this.carX - fx * 8.4;
-      const desiredY = 3.15;
-      const desiredZ = this.carZ - fz * 8.4;
+      const desiredX = this.carX - fx * 8.6;
+      const desiredY = 3.2;
+      const desiredZ = this.carZ - fz * 8.6;
       const k = Math.min(1, dt * 5.5);
       this.camera.position.x += (desiredX - this.camera.position.x) * k;
       this.camera.position.y += (desiredY - this.camera.position.y) * k;
       this.camera.position.z += (desiredZ - this.camera.position.z) * k;
       this.camera.lookAt(this.carX + fx * 3.2, 1.05, this.carZ + fz * 3.2);
-      const targetFov = Math.abs(this.carSpeed) > 10 ? 78 : 68;
+      const targetFov = Math.abs(this.carSpeed) > 10 ? 80 : 70;
       if (Math.abs(this.camera.fov - targetFov) > 0.05) {
         this.camera.fov = approach(this.camera.fov, targetFov, dt * 20);
         this.camera.updateProjectionMatrix();
@@ -1384,6 +1728,29 @@ export class PortGame {
     for (const kit of this.medkits) {
       if (kit.ready) blips.push({ x: kit.x, z: kit.z, k: "m" });
     }
+
+    const distCar = Math.hypot(this.x - this.carX, this.z - this.carZ);
+    const distPlane = Math.hypot(this.x - this.planeX, this.z - this.planeZ);
+    const nearCar = this.vehicleMode === "none" && distCar < 5.0;
+    const nearPlane = this.vehicleMode === "none" && distPlane < 5.8 && this.planeY < 2.5;
+
+    let vehiclePrompt = "";
+    if (this.vehicleMode === "car") vehiclePrompt = "F · DESCENDRE DE LA SUPERCAR";
+    else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · ÉJECTION PARACHUTE" : "F · DESCENDRE DE L'AVION";
+    else if (nearPlane) vehiclePrompt = "F · PILOTER L'AVION";
+    else if (nearCar) vehiclePrompt = "F · CONDUIRE LA SUPERCAR";
+
+    const currentSpeed = this.vehicleMode === "plane" ? this.planeSpeed : this.vehicleMode === "car" ? this.carSpeed : 0;
+    const kmh = Math.round(Math.abs(currentSpeed) * 3.6);
+
+    // Blips sur le radar pour véhicules
+    if (this.vehicleMode !== "plane") {
+      blips.push({ x: this.planeX, z: this.planeZ, k: "plane" });
+    }
+    if (this.vehicleMode !== "car") {
+      blips.push({ x: this.carX, z: this.carZ, k: "car" });
+    }
+
     this.onHud({
       ready: true,
       mode: this.mode,
@@ -1410,9 +1777,17 @@ export class PortGame {
       muted: this.audio.muted,
       locked: this.locked,
       coarse: this.usesHandset(),
-      riding: this.riding && this.mode === "play",
-      kmh: Math.round(Math.abs(this.riding ? this.carSpeed : 0) * 3.6),
-      nearCar: !this.riding && this.mode === "play" && Math.hypot(this.x - this.carX, this.z - this.carZ) < 3.4,
+      riding: this.vehicleMode !== "none" && this.mode === "play",
+      vehicle: this.vehicleMode,
+      kmh,
+      altitude: Math.round(this.planeY),
+      nearCar,
+      nearPlane,
+      vehiclePrompt,
+      lapTime: Number(this.lapTime.toFixed(1)),
+      bestLap: Number(this.bestLapTime.toFixed(1)),
+      lapNumber: this.lapNumber,
+      onTrack: this.vehicleMode !== "none",
     });
   }
 

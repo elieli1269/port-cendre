@@ -1,4 +1,4 @@
-export type BlipKind = "h" | "c" | "m";
+export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car";
 
 export type Blip = { x: number; z: number; k: BlipKind };
 
@@ -29,8 +29,16 @@ export type HudSnapshot = {
   locked: boolean;
   coarse: boolean;
   riding: boolean;
+  vehicle: "none" | "car" | "plane";
   kmh: number;
+  altitude: number;
   nearCar: boolean;
+  nearPlane: boolean;
+  vehiclePrompt: string;
+  lapTime: number;
+  bestLap: number;
+  lapNumber: number;
+  onTrack: boolean;
 };
 
 export const INITIAL_HUD: HudSnapshot = {
@@ -60,6 +68,14 @@ export const INITIAL_HUD: HudSnapshot = {
   locked: false,
   coarse: false,
   riding: false,
+  vehicle: "none",
   kmh: 0,
+  altitude: 0,
   nearCar: false,
+  nearPlane: false,
+  vehiclePrompt: "",
+  lapTime: 0,
+  bestLap: 0,
+  lapNumber: 1,
+  onTrack: false,
 };
