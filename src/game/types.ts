@@ -13,6 +13,8 @@ export type DialogueState = {
   role: string;
   text: string;
   choices: DialogueChoice[];
+  hasInput?: boolean;
+  loading?: boolean;
 };
 
 export type HudSnapshot = {

@@ -17,6 +17,7 @@ type Game = {
   cycleWeapon: () => void;
   toggleVehicle: () => void;
   selectDialogue: (choiceId: string) => void;
+  sendChat: (text: string) => void;
   closeDialogue: () => void;
   destroy: () => void;
   audio: { resumeIfNeeded: () => void };
@@ -337,22 +338,64 @@ export function PortCendre() {
               <p className="font-display text-sm tracking-widest text-amber-400 uppercase">{hud.dialogue.speaker}</p>
               <p className="text-[11px] tracking-wider text-muted uppercase">{hud.dialogue.role}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => gameRef.current?.closeDialogue()}
-              className="border border-border px-2 py-0.5 text-xs text-muted hover:text-fg"
-            >
-              Échap · Fermer
-            </button>
+            <div className="flex items-center gap-2">
+              {hud.dialogue.loading && (
+                <span className="text-[10px] text-amber-400 animate-pulse">IA...</span>
+              )}
+              <button
+                type="button"
+                onClick={() => gameRef.current?.closeDialogue()}
+                className="border border-border px-2 py-0.5 text-xs text-muted hover:text-fg"
+              >
+                Échap · Fermer
+              </button>
+            </div>
           </div>
-          <p className="my-3 border-l-2 border-amber-400 pl-3 text-sm text-fg">« {hud.dialogue.text} »</p>
+          <p className="my-3 border-l-2 border-amber-400 pl-3 text-sm text-fg">
+            {hud.dialogue.loading ? (
+              <span className="animate-pulse">« ... »</span>
+            ) : (
+              <>« {hud.dialogue.text} »</>
+            )}
+          </p>
+          {hud.dialogue.hasInput && (
+            <form
+              className="mb-2 flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const input = (e.currentTarget.elements.namedItem("chat") as HTMLInputElement);
+                const text = input.value.trim();
+                if (text) {
+                  gameRef.current?.sendChat(text);
+                  input.value = "";
+                }
+              }}
+            >
+              <input
+                name="chat"
+                type="text"
+                autoComplete="off"
+                placeholder="Écrire un message..."
+                disabled={!!hud.dialogue.loading}
+                className="flex-1 border border-border bg-bg/70 px-3 py-1.5 text-xs text-fg placeholder-muted outline-none focus:border-amber-400 disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={!!hud.dialogue.loading}
+                className="border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-400 hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                Envoyer
+              </button>
+            </form>
+          )}
           <div className="flex flex-col gap-1.5">
             {hud.dialogue.choices.map((c, idx) => (
               <button
                 key={c.id}
                 type="button"
                 onClick={() => gameRef.current?.selectDialogue(c.id)}
-                className="flex items-center gap-2 border border-border bg-bg/70 px-3 py-1.5 text-left text-xs text-fg transition hover:border-amber-400 hover:bg-amber-500/15"
+                disabled={!!hud.dialogue?.loading}
+                className="flex items-center gap-2 border border-border bg-bg/70 px-3 py-1.5 text-left text-xs text-fg transition hover:border-amber-400 hover:bg-amber-500/15 disabled:opacity-50"
               >
                 <span className="font-display text-amber-400">[{idx + 1}]</span>
                 <span>{c.label}</span>

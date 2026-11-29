@@ -3,6 +3,7 @@ import { makeActor, setActorRoster, setActorTemplate, upgradeActor, type ActorVi
 import { applyCityModels, loadModels, fitPlane, fitVehicle, enhanceCarMaterials } from "@/game/models";
 import { GameAudio } from "@/game/audio";
 import type { DialogueState, HudSnapshot } from "@/game/types";
+import { chatWithNpc, getGreeting, getAmbientChatter, clearNpcMemory } from "@/game/groq";
 import { WEAPONS, createGuns } from "@/game/weapons";
 import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, type Medkit, type NavNode } from "@/game/world";
 import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, WORLD } from "@/game/layout";
@@ -1525,10 +1526,13 @@ export class PortGame {
         const cafeBots = this.npcs.filter((n) => n.state === "cafe");
         if (cafeBots.length > 0 && this.msgT <= 0.2) {
           const speaker = cafeBots[(Math.random() * cafeBots.length) | 0];
-          const line = CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
-          this.message = `${speaker.name} : « ${line} »`;
-          this.msgT = 3.6;
-          this.emitSoon = true;
+          // Use AI for ambient chatter, fallback to static lines
+          void getAmbientChatter(speaker.name).then((aiLine) => {
+            const line = aiLine || CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
+            this.message = `${speaker.name} : « ${line} »`;
+            this.msgT = 3.6;
+            this.emitSoon = true;
+          });
         }
       }
     }
@@ -2528,53 +2532,130 @@ export class PortGame {
 
   private openDialogue(npc: Npc) {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+
+    const ctx = this.getDialogueContext(npc);
+
     if (npc.isDeskOfficer) {
+      // Officer keeps structured choices (gameplay critical)
       this.dialogue = {
         npcId: npc.id,
         speaker: "Officier Vance",
         role: "Commissariat Vice PD",
-        text:
-          this.wanted > 0
-            ? `Vous êtes recherché (${this.wanted} ★) ! Payez votre amende ou rendez-vous !`
-            : "Commissariat de Vice City. Souhaitez-vous porter plainte ?",
+        text: "...",
+        loading: true,
+        hasInput: true,
         choices: [
           { id: "complaint", label: "Porter plainte (vol ou agression en ville)" },
           { id: "fine", label: "Payer l'amende pour effacer les étoiles (30 $)" },
           { id: "bye", label: "Rien à signaler, bonne journée." },
         ],
       };
+      this.emitSoon = true;
+      // AI greeting
+      void getGreeting(
+        { id: npc.id, name: "Officier Vance", role: "Commissariat Vice PD", isDeskOfficer: true, kind: npc.kind },
+        ctx,
+      ).then((text) => {
+        if (this.dialogue?.npcId === npc.id) {
+          this.dialogue = { ...this.dialogue, text, loading: false };
+          this.emitSoon = true;
+        }
+      });
     } else if (npc.isBarman) {
+      // Barman keeps structured choices (buy drinks) + free text
       this.dialogue = {
         npcId: npc.id,
         speaker: "Barman Rico",
         role: "Barman · Café Vice",
-        text: this.weaponOut
-          ? "Hé ! Calme-toi et rengaine ton arme ! Qu'est-ce que je te sers ?"
-          : "Bienvenue au Café Vice ! Tu veux boire quelque chose ?",
+        text: "...",
+        loading: true,
+        hasInput: true,
         choices: [
           { id: "espresso", label: "Un espresso bien serré (5 $)" },
           { id: "cocktail", label: "Un cocktail Vice City (12 $)" },
-          { id: "news", label: "Quoi de neuf en ville ?" },
           { id: "bye", label: "Rien pour l'instant, merci." },
         ],
       };
+      this.emitSoon = true;
+      void getGreeting(
+        { id: npc.id, name: "Barman Rico", role: "Barman · Café Vice", isBarman: true, kind: npc.kind },
+        ctx,
+      ).then((text) => {
+        if (this.dialogue?.npcId === npc.id) {
+          this.dialogue = { ...this.dialogue, text, loading: false };
+          this.emitSoon = true;
+        }
+      });
     } else {
+      // Civilians: fully AI-powered with free text + rob/stay choices
       this.dialogue = {
         npcId: npc.id,
         speaker: npc.name,
         role: "Habitant de Vice City",
-        text: this.weaponOut
-          ? "Hé doucement ! Rengaine ton arme, calme-toi !"
-          : "Salut ! Belle journée à Vice City, tu veux discuter ?",
+        text: "...",
+        loading: true,
+        hasInput: true,
         choices: [
-          { id: "chat", label: "Ça va ? Tu fais quoi aujourd'hui ?" },
           { id: "stay", label: "Ne fais rien, reste calme ici !" },
           { id: "rob", label: "Donne-moi ton argent ! (Voler)" },
           { id: "bye", label: "À plus tard !" },
         ],
       };
+      this.emitSoon = true;
+      void getGreeting(
+        { id: npc.id, name: npc.name, role: "Habitant de Vice City", kind: npc.kind },
+        ctx,
+      ).then((text) => {
+        if (this.dialogue?.npcId === npc.id) {
+          this.dialogue = { ...this.dialogue, text, loading: false };
+          this.emitSoon = true;
+        }
+      });
     }
+  }
+
+  /** Build context object for Groq AI */
+  private getDialogueContext(_npc: Npc) {
+    const px = this.x, pz = this.z;
+    const inCafe = px > CAFE.x - 8 && px < CAFE.x + 8 && pz > CAFE.z - 8 && pz < CAFE.z + 8;
+    const inPolice = px > POLICE_STATION.x - 8 && px < POLICE_STATION.x + 8 && pz > POLICE_STATION.z - 8 && pz < POLICE_STATION.z + 8;
+    return {
+      playerHasWeapon: this.weaponOut,
+      playerWanted: this.wanted,
+      playerMoney: this.money,
+      playerHealth: this.health,
+      timeOfDay: "journée",
+      location: inCafe ? "Café Vice" : inPolice ? "Commissariat de Police" : "Dans la rue, Vice City",
+    };
+  }
+
+  /** Handle free-text chat input from player */
+  sendChat(text: string) {
+    if (!this.dialogue) return;
+    const npc = this.npcs.find((n) => n.id === this.dialogue?.npcId);
+    if (!npc) { this.closeDialogue(); return; }
+
+    const ctx = this.getDialogueContext(npc);
+    const npcInfo = {
+      id: npc.id,
+      name: npc.name,
+      role: npc.isBarman ? "Barman · Café Vice" : npc.isDeskOfficer ? "Commissariat Vice PD" : "Habitant de Vice City",
+      isBarman: npc.isBarman,
+      isDeskOfficer: npc.isDeskOfficer,
+      isPolice: npc.isPolice,
+      kind: npc.kind,
+    };
+
+    // Show loading state
+    this.dialogue = { ...this.dialogue, text: "...", loading: true };
     this.emitSoon = true;
+
+    void chatWithNpc(npcInfo, text, ctx).then((reply) => {
+      if (this.dialogue?.npcId === npc.id) {
+        this.dialogue = { ...this.dialogue, text: reply, loading: false };
+        this.emitSoon = true;
+      }
+    });
   }
 
   selectDialogue(choiceId: string) {
@@ -2633,23 +2714,18 @@ export class PortGame {
           this.audio.pickup();
           this.dialogue = { ...this.dialogue, text: "Un cocktail tropical bien frais ! (+50 Santé, -12 $)" };
         }
-      } else if (choiceId === "news") {
-        this.dialogue = {
-          ...this.dialogue,
-          text: "Les clients prennent souvent leurs voitures garées dehors pour faire le tour de la ville. Et le circuit Grand Prix est juste à côté !",
-        };
       }
     } else {
-      if (choiceId === "chat") {
-        const line = CAFE_LINES[(Math.random() * CAFE_LINES.length) | 0];
-        this.dialogue = { ...this.dialogue, text: line };
-      } else if (choiceId === "stay") {
+      if (choiceId === "stay") {
         npc.state = "cafe";
         npc.aiT = 12;
-        this.dialogue = { ...this.dialogue, text: "Ok, ok ! Je ne fais rien, je reste tranquille ici." };
+        // AI response via sendChat
+        this.sendChat("Ne fais rien, reste calme ici !");
+        return;
       } else if (choiceId === "rob") {
         if (npc.robbedCd > 0) {
-          this.dialogue = { ...this.dialogue, text: "J'ai vraiment plus un sou sur moi, laisse-moi !" };
+          this.sendChat("Donne-moi ton argent !");
+          return;
         } else {
           const stolen = 15 + Math.floor(Math.random() * 21);
           this.money += stolen;
