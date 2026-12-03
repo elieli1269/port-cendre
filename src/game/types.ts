@@ -7,11 +7,17 @@ export type DialogueChoice = {
   label: string;
 };
 
+export type DialogueMessage = {
+  from: "player" | "npc";
+  text: string;
+};
+
 export type DialogueState = {
   npcId: number;
   speaker: string;
   role: string;
   text: string;
+  messages?: DialogueMessage[];
   choices: DialogueChoice[];
   hasInput?: boolean;
   loading?: boolean;

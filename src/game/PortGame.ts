@@ -810,7 +810,7 @@ export class PortGame {
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 1.7), glass);
     cabin.position.set(0, 0.98, -0.25);
     const nose = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.1, 0.28), lamp);
-    nose.position.set(0, 0.62, 2.05);
+    nose.position.set(0, 0.62, -2.05);
     group.add(body, skirt, cabin, nose);
     const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 12);
     wheelGeo.rotateZ(Math.PI / 2);
@@ -895,7 +895,7 @@ export class PortGame {
     const size = measured.getSize(new THREE.Vector3());
     const scale = 4.3 / Math.max(size.z, size.x, 0.01);
     model.scale.setScalar(scale);
-    model.rotation.y = Math.PI;
+    model.rotation.y = 0;
     model.position.y = -measured.min.y * scale;
     this.car.add(model);
     model.traverse((obj) => {
@@ -937,7 +937,7 @@ export class PortGame {
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.165, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hair);
     cap.position.set(0, 1.14, 0);
     const shades = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.08), glasses);
-    shades.position.set(0, 1.13, 0.14);
+    shades.position.set(0, 1.13, -0.14);
     g.add(torso, head, cap, shades);
     g.position.set(-0.34, 0.05, 0.05);
     return g;
@@ -3028,88 +3028,77 @@ export class PortGame {
     }
   }
 
+  private buildChoicesForNpc(npc: Npc, suggestions: string[]) {
+    const aiChoices = suggestions.map((label, idx) => ({ id: `ai_${idx}`, label }));
+    if (npc.isDeskOfficer) {
+      return [
+        ...aiChoices,
+        { id: "complaint", label: "Porter plainte (vol ou agression en ville)" },
+        { id: "fine", label: "Payer l'amende pour effacer les étoiles (30 $)" },
+        { id: "bye", label: "Rien à signaler, bonne journée." },
+      ];
+    }
+    if (npc.isBarman) {
+      return [
+        ...aiChoices,
+        { id: "espresso", label: "Un espresso bien serré (5 $)" },
+        { id: "cocktail", label: "Un cocktail Vice City (12 $)" },
+        { id: "bye", label: "À plus tard, Rico." },
+      ];
+    }
+    return [
+      ...aiChoices,
+      { id: "rob", label: "Donne-moi ton argent ! (Voler)" },
+      { id: "bye", label: "À plus tard !" },
+    ];
+  }
+
   private openDialogue(npc: Npc) {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
 
     const ctx = this.getDialogueContext(npc);
+    const speaker = npc.isDeskOfficer ? "Officier Vance" : npc.isBarman ? "Barman Rico" : npc.name;
+    const role = npc.isDeskOfficer
+      ? "Commissariat Vice PD"
+      : npc.isBarman
+        ? "Barman · Café Vice"
+        : "Habitant de Vice City";
 
-    if (npc.isDeskOfficer) {
-      // Officer keeps structured choices (gameplay critical)
-      this.dialogue = {
-        npcId: npc.id,
-        speaker: "Officier Vance",
-        role: "Commissariat Vice PD",
-        text: "...",
-        loading: true,
-        hasInput: true,
-        choices: [
-          { id: "complaint", label: "Porter plainte (vol ou agression en ville)" },
-          { id: "fine", label: "Payer l'amende pour effacer les étoiles (30 $)" },
-          { id: "bye", label: "Rien à signaler, bonne journée." },
-        ],
-      };
-      this.emitSoon = true;
-      // AI greeting
-      void getGreeting(
-        { id: npc.id, name: "Officier Vance", role: "Commissariat Vice PD", isDeskOfficer: true, kind: npc.kind },
-        ctx,
-      ).then((text) => {
-        if (this.dialogue?.npcId === npc.id) {
-          this.dialogue = { ...this.dialogue, text, loading: false };
-          this.emitSoon = true;
-        }
-      });
-    } else if (npc.isBarman) {
-      // Barman keeps structured choices (buy drinks) + free text
-      this.dialogue = {
-        npcId: npc.id,
-        speaker: "Barman Rico",
-        role: "Barman · Café Vice",
-        text: "...",
-        loading: true,
-        hasInput: true,
-        choices: [
-          { id: "espresso", label: "Un espresso bien serré (5 $)" },
-          { id: "cocktail", label: "Un cocktail Vice City (12 $)" },
-          { id: "bye", label: "Rien pour l'instant, merci." },
-        ],
-      };
-      this.emitSoon = true;
-      void getGreeting(
-        { id: npc.id, name: "Barman Rico", role: "Barman · Café Vice", isBarman: true, kind: npc.kind },
-        ctx,
-      ).then((text) => {
-        if (this.dialogue?.npcId === npc.id) {
-          this.dialogue = { ...this.dialogue, text, loading: false };
-          this.emitSoon = true;
-        }
-      });
-    } else {
-      // Civilians: fully AI-powered with free text + rob/stay choices
-      this.dialogue = {
-        npcId: npc.id,
-        speaker: npc.name,
-        role: "Habitant de Vice City",
-        text: "...",
-        loading: true,
-        hasInput: true,
-        choices: [
-          { id: "stay", label: "Ne fais rien, reste calme ici !" },
-          { id: "rob", label: "Donne-moi ton argent ! (Voler)" },
-          { id: "bye", label: "À plus tard !" },
-        ],
-      };
-      this.emitSoon = true;
-      void getGreeting(
-        { id: npc.id, name: npc.name, role: "Habitant de Vice City", kind: npc.kind },
-        ctx,
-      ).then((text) => {
-        if (this.dialogue?.npcId === npc.id) {
-          this.dialogue = { ...this.dialogue, text, loading: false };
-          this.emitSoon = true;
-        }
-      });
-    }
+    this.dialogue = {
+      npcId: npc.id,
+      speaker,
+      role,
+      text: "...",
+      messages: [],
+      loading: true,
+      hasInput: true,
+      choices: this.buildChoicesForNpc(npc, []),
+    };
+    this.emitSoon = true;
+
+    void getGreeting(
+      {
+        id: npc.id,
+        name: speaker,
+        role,
+        isBarman: npc.isBarman,
+        isDeskOfficer: npc.isDeskOfficer,
+        isPolice: npc.isPolice,
+        kind: npc.kind,
+      },
+      ctx,
+    ).then((turn) => {
+      if (this.dialogue?.npcId === npc.id) {
+        this.dialogue = {
+          ...this.dialogue,
+          text: turn.reply,
+          messages: [{ from: "npc", text: turn.reply }],
+          choices: this.buildChoicesForNpc(npc, turn.suggestions),
+          loading: false,
+        };
+        this.emitSoon = true;
+      }
+    });
   }
 
   /** Build context object for Groq AI */
@@ -3127,7 +3116,7 @@ export class PortGame {
     };
   }
 
-  /** Handle free-text chat input from player */
+  /** Handle free-text chat input or dynamic AI reply from player */
   sendChat(text: string) {
     if (!this.dialogue) return;
     const npc = this.npcs.find((n) => n.id === this.dialogue?.npcId);
@@ -3136,7 +3125,7 @@ export class PortGame {
     const ctx = this.getDialogueContext(npc);
     const npcInfo = {
       id: npc.id,
-      name: npc.name,
+      name: npc.isDeskOfficer ? "Officier Vance" : npc.isBarman ? "Barman Rico" : npc.name,
       role: npc.isBarman ? "Barman · Café Vice" : npc.isDeskOfficer ? "Commissariat Vice PD" : "Habitant de Vice City",
       isBarman: npc.isBarman,
       isDeskOfficer: npc.isDeskOfficer,
@@ -3144,13 +3133,20 @@ export class PortGame {
       kind: npc.kind,
     };
 
-    // Show loading state
-    this.dialogue = { ...this.dialogue, text: "...", loading: true };
+    const prevMsgs = this.dialogue.messages ?? [];
+    const withPlayer = [...prevMsgs, { from: "player" as const, text }];
+    this.dialogue = { ...this.dialogue, messages: withPlayer, loading: true };
     this.emitSoon = true;
 
-    void chatWithNpc(npcInfo, text, ctx).then((reply) => {
+    void chatWithNpc(npcInfo, text, ctx).then((turn) => {
       if (this.dialogue?.npcId === npc.id) {
-        this.dialogue = { ...this.dialogue, text: reply, loading: false };
+        this.dialogue = {
+          ...this.dialogue,
+          text: turn.reply,
+          messages: [...withPlayer, { from: "npc", text: turn.reply }],
+          choices: this.buildChoicesForNpc(npc, turn.suggestions),
+          loading: false,
+        };
         this.emitSoon = true;
       }
     });
@@ -3165,6 +3161,11 @@ export class PortGame {
     }
     if (!npc) {
       this.closeDialogue();
+      return;
+    }
+    if (choiceId.startsWith("ai_")) {
+      const picked = this.dialogue.choices.find((c) => c.id === choiceId);
+      if (picked) this.sendChat(picked.label);
       return;
     }
     if (npc.isDeskOfficer) {
