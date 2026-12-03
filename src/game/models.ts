@@ -3,7 +3,7 @@ import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
-import { BLOCKS, AIRPORT, type BlockStyle } from "@/game/layout";
+import { BLOCKS, AIRPORT, HOUSE, type BlockStyle } from "@/game/layout";
 
 export type ActorTemplate = {
   root: THREE.Object3D;
@@ -16,6 +16,7 @@ export type ModelKit = {
   cars: Record<string, THREE.Group>;
   planes: Record<string, THREE.Group>;
   buildings: Record<string, THREE.Object3D>;
+  house: THREE.Object3D | null;
   palms: THREE.Object3D[];
   actor: THREE.Object3D | null;
   clips: { idle: THREE.AnimationClip | null; run: THREE.AnimationClip | null };
@@ -329,11 +330,20 @@ export async function loadModelKit(): Promise<ModelKit> {
     }
   }
 
+  let house: THREE.Object3D | null = null;
+  try {
+    const houseGltf = await gltf.loadAsync("./models/city/sample_house.glb");
+    enhanceBuildingMaterials(houseGltf.scene);
+    house = houseGltf.scene;
+  } catch (err) {
+    console.warn("sample_house.glb non chargé:", err);
+  }
+
   const actor: THREE.Object3D | null = civils[0]?.root ?? null;
   const idle: THREE.AnimationClip | null = civils[0]?.idle ?? null;
   const run: THREE.AnimationClip | null = civils[0]?.run ?? null;
 
-  return { cars, planes, buildings, palms, actor, clips: { idle, run }, hostiles, civils };
+  return { cars, planes, buildings, house, palms, actor, clips: { idle, run }, hostiles, civils };
 }
 
 function prepareGltfCharacter(
@@ -508,6 +518,19 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     model.rotation.y = item.yaw;
     scene.add(model);
   });
+
+  // 4b. Maison / Villa 3D (sample_house.glb)
+  if (kit.house) {
+    const villa = kit.house.clone(true);
+    const box = new THREE.Box3().setFromObject(villa);
+    const size = box.getSize(new THREE.Vector3());
+    const scale = 16.0 / Math.max(size.x, size.z, 0.1);
+    villa.scale.setScalar(scale);
+    const scaledBox = new THREE.Box3().setFromObject(villa);
+    const center = scaledBox.getCenter(new THREE.Vector3());
+    villa.position.set(HOUSE.x - center.x, -scaledBox.min.y, HOUSE.z - center.z);
+    scene.add(villa);
+  }
 
   // 4. Avion militaire décoratif stationné près du terminal aéroport
   const milPlane = kit.planes["MilitaryAirplane"] ?? kit.planes["PrivatePlane"];

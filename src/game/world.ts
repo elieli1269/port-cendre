@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, WORLD, type Block } from "@/game/layout";
+import { BLOCKS, RACETRACK_PATH, RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, HOUSE, WORLD, type Block } from "@/game/layout";
 
 export type Box3 = {
   minX: number;
@@ -30,6 +30,9 @@ export type City = {
   cafeDoorCollider: Box3;
   policeDoor: THREE.Group;
   policeDoorCollider: Box3;
+  waterMeshes: THREE.Mesh[];
+  tvScreenMesh: THREE.Mesh;
+  tableRemoteMesh: THREE.Group;
 };
 
 export function resolveCircle(x: number, z: number, r: number, boxes: Box3[]) {
@@ -289,16 +292,41 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   sand.position.set(0, 0.01, -78);
   scene.add(sand);
 
-  // Grand Océan Turquoise / Coucher de soleil
+  // Grand Océan Turquoise réaliste avec vagues & reflets
+  const waterMeshes: THREE.Mesh[] = [];
+  const waterTexCanvas = document.createElement("canvas");
+  waterTexCanvas.width = 256;
+  waterTexCanvas.height = 256;
+  const wctx = waterTexCanvas.getContext("2d")!;
+  wctx.fillStyle = "#16688a";
+  wctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 420; i++) {
+    const x = (i * 53) % 256;
+    const y = (i * 97) % 256;
+    wctx.fillStyle = i % 2 === 0 ? "rgba(120, 235, 255, 0.16)" : "rgba(8, 45, 70, 0.22)";
+    wctx.beginPath();
+    wctx.ellipse(x, y, 16, 4, 0.2, 0, Math.PI * 2);
+    wctx.fill();
+  }
+  const waterTex = new THREE.CanvasTexture(waterTexCanvas);
+  waterTex.wrapS = THREE.RepeatWrapping;
+  waterTex.wrapT = THREE.RepeatWrapping;
+  waterTex.repeat.set(16, 10);
+
   const oceanMat = new THREE.MeshStandardMaterial({
-    color: 0x0c3952,
-    roughness: 0.12,
-    metalness: 0.75,
+    color: 0x1680a4,
+    map: waterTex,
+    roughness: 0.08,
+    metalness: 0.45,
+    transparent: true,
+    opacity: 0.88,
   });
-  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(280, 160), oceanMat);
+  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(280, 160, 36, 24), oceanMat);
   ocean.rotation.x = -Math.PI / 2;
-  ocean.position.set(0, -0.4, -160);
+  ocean.position.set(0, -0.35, -160);
+  ocean.userData.waterAmp = 0.22;
   scene.add(ocean);
+  waterMeshes.push(ocean);
 
   const colliders: Box3[] = [];
   const los: Box3[] = [];
@@ -909,6 +937,122 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   colliders.push(policeDoorCollider);
   scene.add(pdGroup);
 
+  // --- VILLA INTERACTIVE : Salon avec Canapé, TV 3D, Télécommande & Piscine réaliste ---
+  const villaGroup = new THREE.Group();
+  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xefe9e1, roughness: 0.35, metalness: 0.05 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3622, roughness: 0.65 });
+  const sofaMat = new THREE.MeshStandardMaterial({ color: 0xf4ece4, roughness: 0.78 });
+  const pillowMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.7 });
+
+  // Terrasse & salon surélevé légèrement (y=0.04) pour un rendu propre
+  const patio = new THREE.Mesh(new THREE.BoxGeometry(24, 0.08, 16), marbleMat);
+  patio.position.set(HOUSE.x - 4, 0.02, HOUSE.z);
+  patio.receiveShadow = true;
+  villaGroup.add(patio);
+
+  // Piscine à eau réaliste à côté de la maison
+  const poolFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(8.6, 5.6),
+    new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0369a1, emissiveIntensity: 0.35, roughness: 0.2 }),
+  );
+  poolFloor.rotation.x = -Math.PI / 2;
+  poolFloor.position.set(HOUSE.poolX, 0.07, HOUSE.poolZ);
+  villaGroup.add(poolFloor);
+
+  for (const [rx, rz, rw, rd] of [
+    [HOUSE.poolX, HOUSE.poolZ - 3.0, 9.4, 0.45],
+    [HOUSE.poolX, HOUSE.poolZ + 3.0, 9.4, 0.45],
+    [HOUSE.poolX - 4.5, HOUSE.poolZ, 0.45, 5.6],
+    [HOUSE.poolX + 4.5, HOUSE.poolZ, 0.45, 5.6],
+  ] as const) {
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.24, rd), marbleMat);
+    rim.position.set(rx, 0.12, rz);
+    rim.receiveShadow = true;
+    villaGroup.add(rim);
+  }
+
+  const poolWaterTex = waterTex.clone();
+  poolWaterTex.needsUpdate = true;
+  poolWaterTex.repeat.set(3, 2);
+  const poolWaterMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    map: poolWaterTex,
+    roughness: 0.04,
+    metalness: 0.3,
+    transparent: true,
+    opacity: 0.78,
+  });
+  const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 5.6, 20, 14), poolWaterMat);
+  poolWater.rotation.x = -Math.PI / 2;
+  poolWater.position.set(HOUSE.poolX, 0.19, HOUSE.poolZ);
+  poolWater.userData.waterAmp = 0.045;
+  villaGroup.add(poolWater);
+  waterMeshes.push(poolWater);
+
+  const poolGlow = new THREE.PointLight(0x38bdf8, 6.0, 14, 1.4);
+  poolGlow.position.set(HOUSE.poolX, 1.4, HOUSE.poolZ);
+  villaGroup.add(poolGlow);
+
+  // Canapé 3 places face à la TV
+  const sofa = new THREE.Group();
+  const sBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.36, 0.95), sofaMat);
+  sBase.position.y = 0.22;
+  const sBack = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.52, 0.22), sofaMat);
+  sBack.position.set(0, 0.56, -0.36);
+  const sArmL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.48, 0.95), sofaMat);
+  sArmL.position.set(-1.19, 0.42, 0);
+  const sArmR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.48, 0.95), sofaMat);
+  sArmR.position.set(1.19, 0.42, 0);
+  const pilL = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 0.16), pillowMat);
+  pilL.position.set(-0.78, 0.52, -0.18);
+  pilL.rotation.x = 0.2;
+  const pilR = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.32, 0.16), pillowMat);
+  pilR.position.set(0.78, 0.52, -0.18);
+  pilR.rotation.x = 0.2;
+  sofa.add(sBase, sBack, sArmL, sArmR, pilL, pilR);
+  sofa.position.set(HOUSE.sofaX, 0, HOUSE.sofaZ);
+  villaGroup.add(sofa);
+
+  // Table basse & Télécommande posée dessus
+  const cTable = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.34, 0.7), woodMat);
+  cTable.position.set(HOUSE.x, 0.2, HOUSE.sofaZ + 1.45);
+  villaGroup.add(cTable);
+
+  const tableRemoteMesh = new THREE.Group();
+  const rBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.025, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.4 }),
+  );
+  const rBtn = new THREE.Mesh(
+    new THREE.BoxGeometry(0.025, 0.01, 0.025),
+    new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.8 }),
+  );
+  rBtn.position.set(0, 0.014, -0.08);
+  tableRemoteMesh.add(rBody, rBtn);
+  tableRemoteMesh.position.set(HOUSE.x + 0.2, 0.39, HOUSE.sofaZ + 1.45);
+  tableRemoteMesh.rotation.y = 0.35;
+  villaGroup.add(tableRemoteMesh);
+
+  // Meuble TV & Grand Écran Plat 3D
+  const tvStand = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.52, 0.55), woodMat);
+  tvStand.position.set(HOUSE.tvX, 0.28, HOUSE.tvZ);
+  const tvFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(2.5, 1.44, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.3 }),
+  );
+  tvFrame.position.set(HOUSE.tvX, 1.38, HOUSE.tvZ);
+  const tvScreenMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.34, 1.3),
+    new THREE.MeshBasicMaterial({ color: 0x111827 }),
+  );
+  tvScreenMesh.position.set(HOUSE.tvX, 1.38, HOUSE.tvZ - 0.045);
+  tvScreenMesh.rotation.y = Math.PI;
+  const tvLight = new THREE.PointLight(0xfff1dc, 8.0, 15, 1.3);
+  tvLight.position.set(HOUSE.x, 2.8, HOUSE.z - 1.0);
+  villaGroup.add(tvStand, tvFrame, tvScreenMesh, tvLight);
+
+  scene.add(villaGroup);
+
   return {
     colliders,
     los,
@@ -919,5 +1063,8 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     cafeDoorCollider,
     policeDoor,
     policeDoorCollider,
+    waterMeshes,
+    tvScreenMesh,
+    tableRemoteMesh,
   };
 }

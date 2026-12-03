@@ -19,6 +19,9 @@ type Game = {
   selectDialogue: (choiceId: string) => void;
   sendChat: (text: string) => void;
   closeDialogue: () => void;
+  toggleRemote: () => void;
+  setTvChannel: (ch: number) => void;
+  nextTvChannel: () => void;
   destroy: () => void;
   audio: { resumeIfNeeded: () => void };
 };
@@ -130,6 +133,14 @@ export function PortCendre() {
         ctx.beginPath();
         ctx.arc(x, y, 3.2, 0, Math.PI * 2);
         ctx.fill();
+      } else if (blip.k === "house") {
+        ctx.fillStyle = "#22d3ee"; // Cyan Villa & Piscine
+        ctx.beginPath();
+        ctx.arc(x, y, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1;
+        ctx.stroke();
       } else if (blip.k === "c") {
         ctx.fillStyle = "#38bdf8"; // Bleu clair pour voir les 3 bots sur la map
         ctx.beginPath();
@@ -325,6 +336,71 @@ export function PortCendre() {
               <div className="h-full bg-primary" style={{ width: `${hud.reloading * 100}%` }} />
             </div>
           )}
+        </div>
+      )}
+
+      {hud.mode === "play" && !hud.dialogue && (hud.nearTv || hud.holdingRemote) && (
+        <div
+          className="absolute bottom-24 left-5 z-20 flex flex-col gap-1.5 border border-cyan-500/40 bg-bg/90 p-3 shadow-xl backdrop-blur-md"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-4">
+            <span className="font-display text-xs tracking-wider text-cyan-400 uppercase">
+              📺 Télévision · {hud.tvChannelName}
+            </span>
+            <button
+              type="button"
+              onClick={() => gameRef.current?.toggleRemote()}
+              className="border border-border px-2 py-0.5 text-[10px] text-muted hover:text-fg"
+            >
+              {hud.holdingRemote ? "Poser (T)" : "Prendre (T)"}
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => gameRef.current?.nextTvChannel()}
+              className="border border-amber-500/60 bg-amber-500/20 px-2.5 py-1 text-xs font-bold text-amber-300 hover:bg-amber-500/35"
+            >
+              Changer (C)
+            </button>
+            <button
+              type="button"
+              onClick={() => gameRef.current?.setTvChannel(1)}
+              className={`border px-2.5 py-1 text-xs transition ${
+                hud.tvChannel === 1
+                  ? "border-emerald-400 bg-emerald-500/25 text-emerald-300 font-bold"
+                  : "border-border bg-bg/70 text-fg hover:border-emerald-400"
+              }`}
+            >
+              🦁 Doc Animalier (Libre de droit)
+            </button>
+            <button
+              type="button"
+              onClick={() => gameRef.current?.setTvChannel(2)}
+              className={`border px-2 py-1 text-xs ${
+                hud.tvChannel === 2 ? "border-cyan-400 bg-cyan-500/25 text-cyan-300" : "border-border bg-bg/70 text-fg"
+              }`}
+            >
+              Vice News
+            </button>
+            <button
+              type="button"
+              onClick={() => gameRef.current?.setTvChannel(3)}
+              className={`border px-2 py-1 text-xs ${
+                hud.tvChannel === 3 ? "border-rose-400 bg-rose-500/25 text-rose-300" : "border-border bg-bg/70 text-fg"
+              }`}
+            >
+              Grand Prix
+            </button>
+            <button
+              type="button"
+              onClick={() => gameRef.current?.setTvChannel(0)}
+              className="border border-border bg-bg/70 px-2 py-1 text-xs text-muted hover:text-fg"
+            >
+              Veille
+            </button>
+          </div>
         </div>
       )}
 

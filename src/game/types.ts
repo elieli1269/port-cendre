@@ -1,4 +1,4 @@
-export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car" | "cafe" | "police";
+export type BlipKind = "h" | "c" | "m" | "p" | "plane" | "car" | "cafe" | "police" | "house";
 
 export type Blip = { x: number; z: number; k: BlipKind };
 
@@ -28,6 +28,10 @@ export type HudSnapshot = {
   parachuteOpen: boolean;
   weaponOut: boolean;
   seated: boolean;
+  holdingRemote: boolean;
+  nearTv: boolean;
+  tvChannel: number;
+  tvChannelName: string;
   dialogue: DialogueState | null;
   mag: number;
   magSize: number;
@@ -75,6 +79,10 @@ export const INITIAL_HUD: HudSnapshot = {
   parachuteOpen: false,
   weaponOut: false,
   seated: false,
+  holdingRemote: false,
+  nearTv: false,
+  tvChannel: 0,
+  tvChannelName: "Veille",
   dialogue: null,
   mag: 12,
   magSize: 12,

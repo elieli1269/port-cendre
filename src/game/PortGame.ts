@@ -6,7 +6,7 @@ import type { DialogueState, HudSnapshot } from "@/game/types";
 import { chatWithNpc, getGreeting, getAmbientChatter, clearNpcMemory } from "@/game/groq";
 import { WEAPONS, createGuns } from "@/game/weapons";
 import { buildCity, losClear, nearestBox, raySphere, resolveCircle, type Box3, type Medkit, type NavNode } from "@/game/world";
-import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, WORLD } from "@/game/layout";
+import { RACETRACK_CHECKPOINTS, AIRPORT, CAFE, CAFE_SEATS, POLICE_STATION, HOUSE, WORLD } from "@/game/layout";
 
 type Mode = HudSnapshot["mode"];
 
@@ -144,6 +144,18 @@ export class PortGame {
   private readonly cafeDoorCollider: Box3;
   private readonly policeDoor: THREE.Group;
   private readonly policeDoorCollider: Box3;
+  private readonly waterMeshes: THREE.Mesh[];
+  private readonly tvScreenMesh: THREE.Mesh;
+  private readonly tableRemoteMesh: THREE.Group;
+  private readonly viewRemote: THREE.Group;
+  private readonly tvVideo: HTMLVideoElement;
+  private readonly tvVideoTex: THREE.VideoTexture;
+  private readonly tvCanvas: HTMLCanvasElement;
+  private readonly tvCtx: CanvasRenderingContext2D;
+  private readonly tvCanvasTex: THREE.CanvasTexture;
+  private holdingRemote = false;
+  private remotePressT = 0;
+  private tvChannel = 0;
   private cafeDoorOpen = false;
   private cafeDoorAngle = 0;
   private policeDoorOpen = false;
@@ -338,6 +350,31 @@ export class PortGame {
     this.cafeDoorCollider = city.cafeDoorCollider;
     this.policeDoor = city.policeDoor;
     this.policeDoorCollider = city.policeDoorCollider;
+    this.waterMeshes = city.waterMeshes;
+    this.tvScreenMesh = city.tvScreenMesh;
+    this.tableRemoteMesh = city.tableRemoteMesh;
+
+    // Télécommande 3D en main + Vidéo Documentaire Animalier libre de droit
+    this.viewRemote = this.buildRemoteMesh();
+    this.viewRemote.visible = false;
+    this.drinkRoot.add(this.viewRemote);
+
+    this.tvVideo = document.createElement("video");
+    this.tvVideo.src = "./videos/wildlife.mp4";
+    this.tvVideo.loop = true;
+    this.tvVideo.playsInline = true;
+    this.tvVideo.preload = "auto";
+    this.tvVideoTex = new THREE.VideoTexture(this.tvVideo);
+    this.tvVideoTex.colorSpace = THREE.SRGBColorSpace;
+
+    this.tvCanvas = document.createElement("canvas");
+    this.tvCanvas.width = 512;
+    this.tvCanvas.height = 288;
+    this.tvCtx = this.tvCanvas.getContext("2d")!;
+    this.tvCanvasTex = new THREE.CanvasTexture(this.tvCanvas);
+    this.tvCanvasTex.colorSpace = THREE.SRGBColorSpace;
+    (this.tvScreenMesh.material as THREE.MeshBasicMaterial).map = this.tvCanvasTex;
+    this.drawTvCanvas(0);
 
     this.carDriver = this.buildDriverMesh();
     this.carDriver.visible = false;
@@ -874,6 +911,148 @@ export class PortGame {
     g.add(base, stem, bowl, liquid, straw, lime);
     g.position.set(0.24, -0.21, -0.42);
     return g;
+  }
+
+  private buildRemoteMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.42, metalness: 0.25 });
+    const btnMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.5 });
+    const powerMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.9 });
+    const irMat = new THREE.MeshStandardMaterial({ color: 0xff2a55, emissive: 0xff0033, emissiveIntensity: 0.2 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.022, 0.19), bodyMat);
+    const power = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.008, 10), powerMat);
+    power.position.set(-0.015, 0.013, -0.07);
+    const dpad = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.006, 14), btnMat);
+    dpad.position.set(0, 0.013, -0.02);
+    const chUp = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.006, 0.018), new THREE.MeshStandardMaterial({ color: 0x22c55e }));
+    chUp.position.set(0.016, 0.013, 0.025);
+    const chDn = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.006, 0.018), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
+    chDn.position.set(-0.016, 0.013, 0.025);
+    const irLed = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 6), irMat);
+    irLed.position.set(0, 0, -0.098);
+    irLed.name = "irLed";
+
+    g.add(body, power, dpad, chUp, chDn, irLed);
+    g.position.set(0.24, -0.2, -0.38);
+    g.rotation.set(0.25, -0.15, 0.05);
+    return g;
+  }
+
+  private getTvChannelName(ch: number): string {
+    if (ch === 1) return "Documentaire Animalier (Libre de droit)";
+    if (ch === 2) return "Vice City News 24/7";
+    if (ch === 3) return "Grand Prix Motorsport";
+    return "Veille";
+  }
+
+  toggleRemote() {
+    if (this.mode !== "play" || this.riding) return;
+    this.holdingRemote = !this.holdingRemote;
+    if (this.holdingRemote) {
+      this.weaponOut = false;
+      this.drinkTimer = 0;
+      this.drinkType = "none";
+      this.tableRemoteMesh.visible = false;
+      this.message = "Télécommande en main · Clic gauche ou C pour changer de chaîne";
+    } else {
+      this.tableRemoteMesh.visible = true;
+      this.message = "Télécommande posée sur la table";
+    }
+    this.msgT = 2.0;
+    this.audio.pickup();
+    this.emitSoon = true;
+  }
+
+  setTvChannel(ch: number) {
+    const next = ((ch % 4) + 4) % 4;
+    this.tvChannel = next;
+    this.holdingRemote = true;
+    this.weaponOut = false;
+    this.drinkTimer = 0;
+    this.drinkType = "none";
+    this.tableRemoteMesh.visible = false;
+    this.remotePressT = 0.28;
+    this.audio.serveDrink();
+
+    const mat = this.tvScreenMesh.material as THREE.MeshBasicMaterial;
+    if (next === 1) {
+      mat.map = this.tvVideoTex;
+      mat.needsUpdate = true;
+      this.tvVideo.muted = this.audio.muted;
+      this.tvVideo.currentTime = 0;
+      void this.tvVideo.play().catch(() => {});
+    } else {
+      this.tvVideo.pause();
+      mat.map = this.tvCanvasTex;
+      mat.needsUpdate = true;
+      this.drawTvCanvas(next);
+    }
+    this.message = `📺 Chaîne ${next || "OFF"} : ${this.getTvChannelName(next)}`;
+    this.msgT = 2.6;
+    this.emitSoon = true;
+  }
+
+  nextTvChannel() {
+    this.setTvChannel(this.tvChannel + 1);
+  }
+
+  private drawTvCanvas(ch: number) {
+    const ctx = this.tvCtx;
+    const w = this.tvCanvas.width;
+    const h = this.tvCanvas.height;
+    const t = this.clock;
+    if (ch === 0) {
+      ctx.fillStyle = "#090d16";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#334155";
+      ctx.font = "bold 24px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("VICE TV · VEILLE", w / 2, h / 2 - 8);
+      ctx.fillStyle = "#64748b";
+      ctx.font = "15px sans-serif";
+      ctx.fillText("Cliquez sur Changer pour regarder", w / 2, h / 2 + 24);
+    } else if (ch === 2) {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "#1e1b4b");
+      grad.addColorStop(1, "#be185d");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#0ea5e9";
+      ctx.fillRect(18, 18, 175, 30);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 16px sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText("VICE CITY NEWS 24/7", 26, 39);
+      ctx.font = "bold 24px sans-serif";
+      ctx.fillText("Soleil tropical 29°C · Plage calme", 26, 128);
+      ctx.fillStyle = "#fde047";
+      ctx.font = "17px sans-serif";
+      ctx.fillText("Alerte trafic : Supercars sur le circuit Grand Prix", 26, 168);
+      ctx.fillStyle = "#dc2626";
+      ctx.fillRect(0, h - 40, w, 40);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 15px sans-serif";
+      const offset = (t * 90) % (w + 420);
+      ctx.fillText("FLASH INFO · Café Vice ouvert · Police en patrouille · Villa bord de mer", w - offset, h - 15);
+    } else if (ch === 3) {
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#f59e0b";
+      ctx.font = "bold 26px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("🏎️ GRAND PRIX PORT-CENDRE", w / 2, 70);
+      ctx.strokeStyle = "#ef4444";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(40, 100, w - 80, 110);
+      const carX = 60 + ((t * 140) % (w - 140));
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(carX, 145, 42, 18);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "16px sans-serif";
+      ctx.fillText("FERRARI SUPERCAR · CHRONO EN DIRECT", w / 2, 248);
+    }
+    this.tvCanvasTex.needsUpdate = true;
   }
 
   private placeCar() {
@@ -1922,6 +2101,35 @@ export class PortGame {
       }
     }
 
+    if (this.remotePressT > 0) this.remotePressT = Math.max(0, this.remotePressT - dt);
+    if (this.tvChannel === 2 || this.tvChannel === 3) {
+      this.drawTvCanvas(this.tvChannel);
+    }
+    if (this.tvChannel === 1) {
+      this.tvVideo.muted = this.audio.muted;
+    }
+
+    // Eau réaliste animée (océan & piscine)
+    for (const water of this.waterMeshes) {
+      const mat = water.material as THREE.MeshStandardMaterial;
+      if (mat.map) {
+        mat.map.offset.x = (this.clock * 0.03) % 1;
+        mat.map.offset.y = (this.clock * 0.02) % 1;
+      }
+      const pos = water.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+      if (pos) {
+        const amp = (water.userData.waterAmp as number) ?? 0.08;
+        for (let i = 0; i < pos.count; i++) {
+          const vx = pos.getX(i);
+          const vy = pos.getY(i);
+          const wave = Math.sin(vx * 0.28 + this.clock * 2.1) * amp + Math.cos(vy * 0.35 + this.clock * 1.7) * (amp * 0.7);
+          pos.setZ(i, wave);
+        }
+        pos.needsUpdate = true;
+        water.geometry.computeVertexNormals();
+      }
+    }
+
     this.tickBotCarsPhysics(dt);
 
     for (const npc of this.npcs) this.tickNpc(npc, dt);
@@ -1982,6 +2190,10 @@ export class PortGame {
 
   private tryFire(edge: boolean) {
     if (this.dialogue) return;
+    if (this.holdingRemote && !this.weaponOut) {
+      if (edge) this.nextTvChannel();
+      return;
+    }
     if (!this.weaponOut) {
       if (edge) {
         this.message = "Arme dans la poche · Appuie sur H pour sortir";
@@ -2824,16 +3036,24 @@ export class PortGame {
     const weapon = this.weaponIndex;
     const showGun = this.mode !== "menu" && !this.riding && this.weaponOut;
     const showDrink = this.mode !== "menu" && !this.riding && !this.weaponOut && this.drinkTimer > 0 && this.handOffTimer <= 0;
+    const showRemote = this.mode !== "menu" && !this.riding && !this.weaponOut && !showDrink && this.holdingRemote;
     for (let i = 0; i < this.guns.length; i++) this.guns[i].visible = i === weapon && showGun;
     for (let i = 0; i < this.flashes.length; i++) {
       this.flashes[i].visible = i === weapon && this.muzzle > 0 && this.mode === "play" && !this.riding && this.weaponOut;
     }
     this.viewEspresso.visible = showDrink && this.drinkType === "espresso";
     this.viewCocktail.visible = showDrink && this.drinkType === "cocktail";
+    this.viewRemote.visible = showRemote;
     if (showDrink) {
       const sip = Math.max(0, Math.sin(this.clock * 2.2)) * 0.08;
       this.drinkRoot.position.set(this.swayX * 0.03 - sip * 0.6, this.swayY * 0.02 + sip * 1.1, sip * 0.9);
       this.drinkRoot.rotation.set(sip * 1.8, this.swayX * 0.15, sip * 0.8);
+    } else if (showRemote) {
+      const press = this.remotePressT > 0 ? Math.sin((this.remotePressT / 0.28) * Math.PI) : 0;
+      this.drinkRoot.position.set(this.swayX * 0.03, this.swayY * 0.02 - press * 0.015, -press * 0.035);
+      this.drinkRoot.rotation.set(-press * 0.22, this.swayX * 0.12, 0);
+      const ir = this.viewRemote.getObjectByName("irLed") as THREE.Mesh | undefined;
+      if (ir) (ir.material as THREE.MeshStandardMaterial).emissiveIntensity = press > 0.1 ? 3.5 : 0.2;
     }
 
     // Réaction des bots si le joueur sort son arme à proximité
@@ -2870,7 +3090,7 @@ export class PortGame {
 
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    if (this.mode !== "menu" && !this.riding && (this.weaponOut || showDrink)) {
+    if (this.mode !== "menu" && !this.riding && (this.weaponOut || showDrink || showRemote)) {
       this.renderer.clearDepth();
       this.renderer.render(this.viewScene, this.viewCamera);
     }
@@ -2910,11 +3130,14 @@ export class PortGame {
       this.vehicleMode === "none" && !this.seated
         ? CAFE_SEATS.find((s) => Math.hypot(s.x - this.x, s.z - this.z) < 1.8)
         : undefined;
+    const nearSofa = this.vehicleMode === "none" && !this.seated && Math.hypot(HOUSE.sofaX - this.x, HOUSE.sofaZ - this.z) < 2.6;
+    const nearTv = this.vehicleMode === "none" && Math.hypot(HOUSE.tvX - this.x, HOUSE.tvZ - this.z) < 7.5;
 
     let vehiclePrompt = "";
     if (this.playerY > 0.5 && !this.parachuteOpen) vehiclePrompt = "ESPACE · OUVRIR LE PARACHUTE !";
     else if (this.playerY > 0.5 && this.parachuteOpen) vehiclePrompt = "PARACHUTE OUVERT · W/A/S/D POUR DIRIGER";
-    else if (this.seated) vehiclePrompt = "E · SE LEVER DE LA CHAISE";
+    else if (this.seated && nearTv) vehiclePrompt = "E · SE LEVER · C / CLIC · CHANGER CHAÎNE TV";
+    else if (this.seated) vehiclePrompt = "E · SE LEVER";
     else if (this.vehicleMode === "car") vehiclePrompt = this.activeBotCar ? `F · DESCENDRE (${this.activeBotCar.name.toUpperCase()})` : "F · DESCENDRE DE LA SUPERCAR";
     else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · SAUTER EN CHUTE LIBRE" : "F · DESCENDRE DE L'AVION";
     else if (nearDoor) vehiclePrompt = this.cafeDoorOpen ? "E · FERMER LA PORTE DU CAFÉ" : "E · OUVRIR LA PORTE DU CAFÉ";
@@ -2926,7 +3149,9 @@ export class PortGame {
           ? "E · PORTER PLAINTE / COMMISSARIAT"
           : `E · DIALOGUER AVEC ${nearBot.name.toUpperCase()}`;
     }
+    else if (nearSofa) vehiclePrompt = "E · S'ASSEOIR & PRENDRE LA TÉLÉCOMMANDE";
     else if (nearSeat) vehiclePrompt = "E · S'ASSEOIR SUR LA CHAISE";
+    else if (nearTv) vehiclePrompt = "T · TÉLÉCOMMANDE · C · CHANGER CHAÎNE TV";
     else if (nearPlane) vehiclePrompt = "F · PILOTER L'AVION";
     else if (nearBotCar) vehiclePrompt = nearBotCar.driver ? `F · VOLER ${nearBotCar.name.toUpperCase()}` : `F · CONDUIRE ${nearBotCar.name.toUpperCase()}`;
     else if (nearCar) vehiclePrompt = "F · CONDUIRE LA SUPERCAR";
@@ -2934,9 +3159,10 @@ export class PortGame {
     const currentSpeed = this.vehicleMode === "plane" ? this.planeSpeed : this.vehicleMode === "car" ? this.carSpeed : 0;
     const kmh = Math.round(Math.abs(currentSpeed) * 3.6);
 
-    // Blips sur le radar pour véhicules, Café & Commissariat
+    // Blips sur le radar pour véhicules, Café, Commissariat & Villa
     blips.push({ x: CAFE.x, z: CAFE.z, k: "cafe" });
     blips.push({ x: POLICE_STATION.x, z: POLICE_STATION.z, k: "police" });
+    blips.push({ x: HOUSE.x, z: HOUSE.z, k: "house" });
     if (this.vehicleMode !== "plane") {
       blips.push({ x: this.planeX, z: this.planeZ, k: "plane" });
     }
@@ -2959,6 +3185,10 @@ export class PortGame {
       parachuteOpen: this.parachuteOpen,
       weaponOut: this.weaponOut,
       seated: this.seated,
+      holdingRemote: this.holdingRemote,
+      nearTv,
+      tvChannel: this.tvChannel,
+      tvChannelName: this.getTvChannelName(this.tvChannel),
       dialogue: this.dialogue,
       mag: this.mags[this.weaponIndex],
       magSize: weapon.mag,
@@ -3029,9 +3259,16 @@ export class PortGame {
     }
     if (event.code === "KeyH" && !this.riding) {
       this.weaponOut = !this.weaponOut;
+      if (this.weaponOut) this.holdingRemote = false;
       this.message = this.weaponOut ? "Arme sortie (H pour rengainer)" : "Arme rengainée dans la poche";
       this.msgT = 1.8;
       this.emitSoon = true;
+    }
+    if (event.code === "KeyT" && !this.riding && Math.hypot(HOUSE.tvX - this.x, HOUSE.tvZ - this.z) < 8.5) {
+      this.toggleRemote();
+    }
+    if (event.code === "KeyC" && !this.riding && (this.holdingRemote || Math.hypot(HOUSE.tvX - this.x, HOUSE.tvZ - this.z) < 8.5)) {
+      this.nextTvChannel();
     }
     if (event.code === "KeyR" && !this.riding && this.weaponOut) this.startReload();
     if (event.code === "Digit1" && !this.riding) { this.switchTo(0); this.weaponOut = true; }
@@ -3084,6 +3321,21 @@ export class PortGame {
       this.vz = 0;
       this.message = "Assis au Café Vice · E ou ZQSD pour se lever";
       this.msgT = 2.4;
+      this.emitSoon = true;
+      return;
+    }
+    if (Math.hypot(HOUSE.sofaX - this.x, HOUSE.sofaZ - this.z) < 2.6) {
+      this.seated = true;
+      this.x = HOUSE.sofaX;
+      this.z = HOUSE.sofaZ;
+      this.yaw = HOUSE.sofaYaw;
+      this.vx = 0;
+      this.vz = 0;
+      this.weaponOut = false;
+      this.holdingRemote = true;
+      this.tableRemoteMesh.visible = false;
+      this.message = "Assis dans le salon · Télécommande en main · Clic ou C pour changer de chaîne";
+      this.msgT = 3.0;
       this.emitSoon = true;
     }
   }

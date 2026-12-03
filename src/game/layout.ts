@@ -45,6 +45,21 @@ export const POLICE_STATION = {
   carZ: 75,
 };
 
+/** Villa / Maison interactive avec salon, canapé, TV, télécommande & piscine à eau réaliste */
+export const HOUSE = {
+  x: -72,
+  z: 64,
+  doorX: -72,
+  doorZ: 56,
+  sofaX: -72,
+  sofaZ: 61.5,
+  sofaYaw: Math.PI,
+  tvX: -72,
+  tvZ: 65.2,
+  poolX: -85,
+  poolZ: 64,
+};
+
 /** Half-extent of the modern Vice City district, in meters (210m x 210m). */
 export const WORLD = 105;
 
