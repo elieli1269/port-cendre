@@ -12,10 +12,18 @@ type Mode = HudSnapshot["mode"];
 
 type BotCar = {
   mesh: THREE.Group;
+  name: string;
   x: number;
   z: number;
   yaw: number;
   speed: number;
+  vx: number;
+  vz: number;
+  angVel: number;
+  mass: number;
+  maxSpeed: number;
+  tiltPitch: number;
+  tiltRoll: number;
   wpIdx: number;
   driver: Npc | null;
   spawnX: number;
@@ -229,9 +237,28 @@ export class PortGame {
   private carZ = 32;
   private carYaw = 0;
   private carSpeed = 0;
+  private carVx = 0;
+  private carVz = 0;
+  private carAngVel = 0;
+  private carBodyPitch = 0;
+  private carBodyRoll = 0;
   private carSpin = 0;
+  private personalCarX = -44;
+  private personalCarZ = 32;
+  private personalCarYaw = 0;
+  private activeBotCar: BotCar | null = null;
   private readonly car: THREE.Group;
   private readonly carWheels: THREE.Mesh[] = [];
+
+  // Boisson servie en main propre par le barman
+  private drinkType: "none" | "espresso" | "cocktail" = "none";
+  private drinkTimer = 0;
+  private handOffTimer = 0;
+  private barmanServeT = 0;
+  private readonly drinkRoot: THREE.Group;
+  private readonly viewEspresso: THREE.Group;
+  private readonly viewCocktail: THREE.Group;
+  private readonly handOffCup: THREE.Group;
 
   // Avion Pilotable GTA 6 (Aircraft simulation)
   private planeX = AIRPORT.planeSpawn.x;
@@ -286,6 +313,20 @@ export class PortGame {
     this.muzzleLight = new THREE.PointLight(0xffe2b0, 0, 3, 2);
     this.gunRoot.add(this.muzzleLight);
 
+    // Boissons 3D en main (espresso & cocktail)
+    this.drinkRoot = new THREE.Group();
+    this.viewEspresso = this.buildEspressoMesh();
+    this.viewEspresso.visible = false;
+    this.viewCocktail = this.buildCocktailMesh();
+    this.viewCocktail.visible = false;
+    this.drinkRoot.add(this.viewEspresso, this.viewCocktail);
+    this.viewCamera.add(this.drinkRoot);
+
+    this.handOffCup = this.buildEspressoMesh();
+    this.handOffCup.scale.setScalar(1.35);
+    this.handOffCup.visible = false;
+    this.scene.add(this.handOffCup);
+
     const city = buildCity(this.scene, this.renderer);
     this.colliders = city.colliders;
     this.los = city.los;
@@ -329,12 +370,15 @@ export class PortGame {
           for (const npc of this.npcs) upgradeActor(npc, npc.kind);
         }
 
-        // 3 voitures 3D pilotables par les bots non hostiles
+        // 6 voitures 3D dans les rues (pilotées par bots ou volables par le joueur)
         if (this.botCars.length === 0) {
           const specs = [
-            { name: "Taxi", x: 0, z: 18, yaw: 0, wpIdx: 1 },
-            { name: "SUV", x: 42, z: -18, yaw: Math.PI, wpIdx: 3 },
-            { name: "NormalCar1", x: 20, z: -54, yaw: -Math.PI / 2, wpIdx: 2 },
+            { name: "Taxi", label: "Taxi Vice", x: 0, z: 18, yaw: 0, wpIdx: 1, mass: 1.15, maxSpeed: 42 },
+            { name: "SUV", label: "SUV Blindé", x: 42, z: -18, yaw: Math.PI, wpIdx: 3, mass: 1.65, maxSpeed: 38 },
+            { name: "NormalCar1", label: "Berline", x: 20, z: -54, yaw: -Math.PI / 2, wpIdx: 2, mass: 1.0, maxSpeed: 46 },
+            { name: "NormalCar2", label: "Coupé Urbain", x: -24, z: 50, yaw: Math.PI / 2, wpIdx: 0, mass: 0.95, maxSpeed: 48 },
+            { name: "SportsCar", label: "Sport GT", x: 42, z: 22, yaw: 0, wpIdx: 0, mass: 0.9, maxSpeed: 58 },
+            { name: "SportsCar2", label: "Turbo V8", x: 0, z: -32, yaw: Math.PI, wpIdx: 0, mass: 0.92, maxSpeed: 60 },
           ];
           for (const spec of specs) {
             const src = kit.cars[spec.name] ?? kit.cars["SportsCar2"] ?? kit.cars["ferrari"];
@@ -349,10 +393,18 @@ export class PortGame {
             this.scene.add(wrap);
             this.botCars.push({
               mesh: wrap,
+              name: spec.label,
               x: spec.x,
               z: spec.z,
               yaw: spec.yaw,
               speed: 0,
+              vx: 0,
+              vz: 0,
+              angVel: 0,
+              mass: spec.mass,
+              maxSpeed: spec.maxSpeed,
+              tiltPitch: 0,
+              tiltRoll: 0,
               wpIdx: spec.wpIdx,
               driver: null,
               spawnX: spec.x,
@@ -517,6 +569,19 @@ export class PortGame {
     this.switchTo((this.weaponIndex + 1) % WEAPONS.length);
   }
 
+  private nearestBotCar(maxDist = 5.0): BotCar | null {
+    let best: BotCar | null = null;
+    let bestD = maxDist;
+    for (const c of this.botCars) {
+      const d = Math.hypot(this.x - c.x, this.z - c.z);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    return best;
+  }
+
   toggleVehicle() {
     if (this.mode !== "play") return;
     if (this.vehicleMode === "car") {
@@ -524,14 +589,21 @@ export class PortGame {
     } else if (this.vehicleMode === "plane") {
       this.exitPlane();
     } else {
-      const distCar = Math.hypot(this.x - this.carX, this.z - this.carZ);
+      const pCarX = this.activeBotCar ? this.personalCarX : this.carX;
+      const pCarZ = this.activeBotCar ? this.personalCarZ : this.carZ;
+      const distCar = Math.hypot(this.x - pCarX, this.z - pCarZ);
       const distPlane = Math.hypot(this.x - this.planeX, this.z - this.planeZ);
-      if (distPlane < 5.8 && distPlane < distCar && this.planeY < 2.5) {
+      const nearBot = this.nearestBotCar(5.0);
+      const distBot = nearBot ? Math.hypot(this.x - nearBot.x, this.z - nearBot.z) : 999;
+
+      if (distPlane < 5.8 && distPlane < distCar && distPlane < distBot && this.planeY < 2.5) {
         this.enterPlane();
+      } else if (nearBot && distBot <= distCar) {
+        this.enterBotCar(nearBot);
       } else if (distCar < 5.0) {
         this.enterCar(false);
       } else {
-        this.message = "Trop loin d'un véhicule (Supercar ou Avion)";
+        this.message = "Trop loin d'un véhicule (Voiture ou Avion)";
         this.msgT = 1.3;
         this.emitSoon = true;
       }
@@ -563,9 +635,16 @@ export class PortGame {
       this.emitSoon = true;
       return;
     }
+    this.activeBotCar = null;
+    this.car.add(this.carDriver);
     this.vehicleMode = "car";
     this.riding = true;
     this.carSpeed = 0;
+    this.carVx = 0;
+    this.carVz = 0;
+    this.carAngVel = 0;
+    this.carBodyPitch = 0;
+    this.carBodyRoll = 0;
     this.x = this.carX;
     this.z = this.carZ;
     this.yaw = this.carYaw;
@@ -577,22 +656,96 @@ export class PortGame {
     this.emitSoon = true;
   }
 
+  private enterBotCar(botCar: BotCar) {
+    // Sauvegarder la position de la supercar personnelle
+    if (!this.activeBotCar) {
+      this.personalCarX = this.carX;
+      this.personalCarZ = this.carZ;
+      this.personalCarYaw = this.carYaw;
+    }
+    if (botCar.driver) {
+      const victim = botCar.driver;
+      botCar.driver = null;
+      victim.car = null;
+      const exitPos = resolveCircle(botCar.x - Math.cos(botCar.yaw) * 2.3, botCar.z + Math.sin(botCar.yaw) * 2.3, 0.4, this.colliders);
+      victim.x = exitPos.x;
+      victim.z = exitPos.z;
+      victim.group.position.set(victim.x, 0, victim.z);
+      victim.group.visible = true;
+      victim.state = "flee";
+      victim.see = 5.0;
+      this.wanted = Math.min(5, this.wanted + 1);
+      this.spawnPolice(1);
+      this.audio.crash(0.4);
+      this.message = `Voiture volée (${botCar.name}) ! +1 ★ Police alertée !`;
+      this.msgT = 2.6;
+    } else {
+      this.audio.pickup();
+      this.message = `${botCar.name} : W gaz, A/D tourner, Espace drift, F descendre`;
+      this.msgT = 2.2;
+    }
+    this.activeBotCar = botCar;
+    botCar.mesh.add(this.carDriver);
+    this.vehicleMode = "car";
+    this.riding = true;
+    this.carX = botCar.x;
+    this.carZ = botCar.z;
+    this.carYaw = botCar.yaw;
+    this.carSpeed = botCar.speed;
+    this.carVx = botCar.vx;
+    this.carVz = botCar.vz;
+    this.carAngVel = 0;
+    this.carBodyPitch = 0;
+    this.carBodyRoll = 0;
+    this.x = this.carX;
+    this.z = this.carZ;
+    this.yaw = this.carYaw;
+    this.vx = 0;
+    this.vz = 0;
+    this.pitch = 0;
+    this.emitSoon = true;
+  }
+
   private exitCar() {
     const rx = Math.cos(this.carYaw);
     const rz = -Math.sin(this.carYaw);
     this.vehicleMode = "none";
     this.riding = false;
     this.carSpeed = 0;
+    this.carVx = 0;
+    this.carVz = 0;
+    this.carAngVel = 0;
+    this.carBodyPitch = 0;
+    this.carBodyRoll = 0;
     this.x = clamp(this.carX + rx * 2.8, -WORLD + 4, WORLD - 4);
     this.z = clamp(this.carZ + rz * 2.8, -WORLD + 4, WORLD - 4);
     this.yaw = this.carYaw;
     this.pitch = 0;
     this.vx = 0;
     this.vz = 0;
-    this.message = "À pied. F près d'une supercar ou de l'avion.";
+    if (this.activeBotCar) {
+      this.activeBotCar.x = this.carX;
+      this.activeBotCar.z = this.carZ;
+      this.activeBotCar.yaw = this.carYaw;
+      this.activeBotCar.speed = 0;
+      this.activeBotCar.vx = 0;
+      this.activeBotCar.vz = 0;
+      this.activeBotCar.angVel = 0;
+      this.activeBotCar.tiltPitch = 0;
+      this.activeBotCar.tiltRoll = 0;
+      this.activeBotCar.mesh.rotation.set(0, this.carYaw, 0);
+      this.car.add(this.carDriver);
+      this.carDriver.visible = false;
+      this.activeBotCar = null;
+      this.carX = this.personalCarX;
+      this.carZ = this.personalCarZ;
+      this.carYaw = this.personalCarYaw;
+    } else {
+      this.placeCar();
+    }
+    this.message = "À pied. F près d'une voiture ou de l'avion.";
     this.msgT = 1.8;
     this.emitSoon = true;
-    this.placeCar();
   }
 
   private enterPlane() {
@@ -676,13 +829,61 @@ export class PortGame {
     return group;
   }
 
+  private buildEspressoMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const ceramic = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.25, metalness: 0.05 });
+    const coffee = new THREE.MeshStandardMaterial({ color: 0x2b1608, roughness: 0.15 });
+    const crema = new THREE.MeshStandardMaterial({ color: 0xa46b38, roughness: 0.4 });
+    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.048, 0.012, 16), ceramic);
+    saucer.position.y = -0.042;
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.03, 0.075, 16), ceramic);
+    const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.008, 16), coffee);
+    liquid.position.y = 0.028;
+    const foam = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.005, 16), crema);
+    foam.position.y = 0.031;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.02, 0.006, 8, 12, Math.PI), ceramic);
+    handle.rotation.z = -Math.PI / 2;
+    handle.position.set(0.04, 0.002, 0);
+    g.add(saucer, cup, liquid, foam, handle);
+    g.position.set(0.24, -0.22, -0.42);
+    return g;
+  }
+
+  private buildCocktailMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0xdff6ff, transparent: true, opacity: 0.55, roughness: 0.08, metalness: 0.2 });
+    const drinkMat = new THREE.MeshStandardMaterial({ color: 0xff4b8b, emissive: 0x661030, emissiveIntensity: 0.4, roughness: 0.2 });
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0xeaf8ff, roughness: 0.1 });
+    const strawMat = new THREE.MeshStandardMaterial({ color: 0x00e5ff, roughness: 0.3 });
+    const limeMat = new THREE.MeshStandardMaterial({ color: 0x55dd33, roughness: 0.5 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.006, 14), stemMat);
+    base.position.y = -0.065;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.06, 10), stemMat);
+    stem.position.y = -0.035;
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.015, 0.075, 16), glassMat);
+    bowl.position.y = 0.025;
+    const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.014, 0.052, 16), drinkMat);
+    liquid.position.y = 0.018;
+    const straw = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.09, 8), strawMat);
+    straw.position.set(0.015, 0.048, 0);
+    straw.rotation.z = -0.25;
+    const lime = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.006, 10), limeMat);
+    lime.position.set(-0.042, 0.058, 0);
+    lime.rotation.z = 0.6;
+    g.add(base, stem, bowl, liquid, straw, lime);
+    g.position.set(0.24, -0.21, -0.42);
+    return g;
+  }
+
   private placeCar() {
-    this.car.position.set(this.carX, 0, this.carZ);
-    const fx = -Math.sin(this.carYaw);
-    const fz = -Math.cos(this.carYaw);
-    this.car.lookAt(this.carX + fx, 0, this.carZ + fz);
-    for (const wheel of this.carWheels) {
-      if (!wheel.userData.spin) wheel.rotation.x = this.carSpin;
+    const target = this.activeBotCar ? this.activeBotCar.mesh : this.car;
+    target.position.set(this.carX, 0, this.carZ);
+    target.rotation.order = "YXZ";
+    target.rotation.set(this.carBodyPitch, this.carYaw, this.carBodyRoll);
+    if (!this.activeBotCar) {
+      for (const wheel of this.carWheels) {
+        if (!wheel.userData.spin) wheel.rotation.x = this.carSpin;
+      }
     }
   }
 
@@ -981,37 +1182,169 @@ export class PortGame {
       if (this.pedalBrake) throttle = Math.min(throttle, -1);
     }
     const drive = clamp(throttle, -1, 1);
-    if (drive > 0.05) this.carSpeed = approach(this.carSpeed, 64, 30 * dt);
-    else if (drive < -0.05) this.carSpeed = approach(this.carSpeed, -14, 22 * dt);
-    else this.carSpeed = approach(this.carSpeed, 0, 8 * dt);
+    const maxFwd = this.activeBotCar ? this.activeBotCar.maxSpeed : 64;
+    const myMass = this.activeBotCar ? this.activeBotCar.mass : 1.1;
 
-    const speedFactor = clamp(Math.abs(this.carSpeed) / 10, 0.25, 1);
-    const reverse = this.carSpeed >= 0 ? 1 : -1;
-    const steerMultiplier = drift ? 3.8 : 2.4;
-    this.carYaw += steer * steerMultiplier * speedFactor * reverse * dt;
-    if (drift) this.carSpeed *= 0.988;
-
+    // Bases avant (fx, fz) et latérale droite (rx, rz)
     const fx = -Math.sin(this.carYaw);
     const fz = -Math.cos(this.carYaw);
-    const nextX = this.carX + fx * this.carSpeed * dt;
-    const nextZ = this.carZ + fz * this.carSpeed * dt;
-    const solved = resolveCircle(nextX, nextZ, 1.25, this.colliders);
-    if (Math.hypot(solved.x - nextX, solved.z - nextZ) > 0.03) this.carSpeed *= -0.3;
+    const rx = Math.cos(this.carYaw);
+    const rz = -Math.sin(this.carYaw);
+
+    let vFwd = this.carVx * fx + this.carVz * fz;
+    let vLat = this.carVx * rx + this.carVz * rz;
+    const prevFwd = vFwd;
+
+    // Accélération moteur / freinage / frein moteur
+    if (drive > 0.05) vFwd = approach(vFwd, maxFwd, (this.activeBotCar ? 24 : 32) * dt);
+    else if (drive < -0.05) vFwd = approach(vFwd, -15, 26 * dt);
+    else vFwd = approach(vFwd, 0, 7.5 * dt);
+
+    // Direction réaliste (proportionnelle à la vitesse + dérapage au frein à main)
+    const speedFactor = clamp(Math.abs(vFwd) / 11, 0, 1);
+    const reverse = vFwd >= -0.5 ? 1 : -1;
+    const steerMultiplier = drift ? 3.4 : 2.3;
+    const targetAng = steer * steerMultiplier * speedFactor * reverse;
+    this.carAngVel = approach(this.carAngVel, targetAng, 14 * dt);
+    this.carYaw += this.carAngVel * dt;
+
+    // Adhérence latérale des pneus (glisse en drift, accroche sinon)
+    const grip = drift ? 2.1 : 9.5;
+    vLat *= Math.exp(-grip * dt);
+    if (drift) vFwd *= 1 - 0.55 * dt;
+
+    // Reconstruction du vecteur vitesse monde
+    const nfx = -Math.sin(this.carYaw);
+    const nfz = -Math.cos(this.carYaw);
+    const nrx = Math.cos(this.carYaw);
+    const nrz = -Math.sin(this.carYaw);
+    this.carVx = nfx * vFwd + nrx * vLat;
+    this.carVz = nfz * vFwd + nrz * vLat;
+    this.carSpeed = vFwd;
+
+    // Suspension physique (tangage à l'accélération/freinage & roulis en virage)
+    const accelFwd = (vFwd - prevFwd) / Math.max(dt, 0.001);
+    const targetPitch = clamp(-accelFwd * 0.0022, -0.065, 0.065);
+    const targetRoll = clamp(steer * speedFactor * (drift ? 0.095 : 0.055) + vLat * 0.004, -0.1, 0.1);
+    this.carBodyPitch = approach(this.carBodyPitch, targetPitch, 0.45 * dt);
+    this.carBodyRoll = approach(this.carBodyRoll, targetRoll, 0.55 * dt);
+
+    // Intégration position + collisions bâtiments (glissement + rebond)
+    const nextX = this.carX + this.carVx * dt;
+    const nextZ = this.carZ + this.carVz * dt;
+    const solved = resolveCircle(nextX, nextZ, 1.35, this.colliders);
+    const pushX = solved.x - nextX;
+    const pushZ = solved.z - nextZ;
+    const pushLen = Math.hypot(pushX, pushZ);
+    if (pushLen > 0.015) {
+      const nx = pushX / pushLen;
+      const nz = pushZ / pushLen;
+      const vn = this.carVx * nx + this.carVz * nz;
+      if (vn < 0) {
+        const impact = -vn;
+        this.carVx -= 1.38 * vn * nx;
+        this.carVz -= 1.38 * vn * nz;
+        this.carVx *= 0.85;
+        this.carVz *= 0.85;
+        if (impact > 7) {
+          this.audio.crash(clamp(impact / 28, 0.2, 1));
+          this.shake = Math.max(this.shake, clamp(impact * 0.018, 0.08, 0.45));
+          this.shakeT = 0.22;
+        }
+      }
+    }
     this.carX = clamp(solved.x, -WORLD + 4, WORLD - 4);
     this.carZ = clamp(solved.z, -WORLD + 4, WORLD - 4);
+
+    // Collisions physiques voiture-contre-voiture (quantité de mouvement)
+    for (const other of this.botCars) {
+      if (other === this.activeBotCar) continue;
+      const dx = this.carX - other.x;
+      const dz = this.carZ - other.z;
+      const dist = Math.hypot(dx, dz);
+      const minDist = 3.1;
+      if (dist > 0.001 && dist < minDist) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const overlap = minDist - dist;
+        const totalMass = myMass + other.mass;
+        this.carX += nx * overlap * (other.mass / totalMass);
+        this.carZ += nz * overlap * (other.mass / totalMass);
+        other.x -= nx * overlap * (myMass / totalMass);
+        other.z -= nz * overlap * (myMass / totalMass);
+
+        const rvx = this.carVx - other.vx;
+        const rvz = this.carVz - other.vz;
+        const relVn = rvx * nx + rvz * nz;
+        if (relVn < 0) {
+          const restitution = 0.58;
+          const j = (-(1 + restitution) * relVn) / (1 / myMass + 1 / other.mass);
+          this.carVx += (j / myMass) * nx;
+          this.carVz += (j / myMass) * nz;
+          other.vx -= (j / other.mass) * nx;
+          other.vz -= (j / other.mass) * nz;
+          other.angVel += ((nx * rvz - nz * rvx) * 0.08);
+          this.carAngVel -= ((nx * rvz - nz * rvx) * 0.04);
+          other.tiltRoll = clamp(other.tiltRoll + 0.08, -0.12, 0.12);
+          const hitSpeed = -relVn;
+          if (hitSpeed > 4.5) {
+            this.audio.crash(clamp(hitSpeed / 24, 0.2, 1));
+            this.shake = Math.max(this.shake, clamp(hitSpeed * 0.02, 0.08, 0.5));
+            this.shakeT = 0.24;
+          }
+        }
+        other.mesh.position.set(other.x, 0, other.z);
+      }
+    }
+
+    // Collision contre la supercar personnelle si le joueur conduit une voiture volée
+    if (this.activeBotCar) {
+      const dx = this.carX - this.personalCarX;
+      const dz = this.carZ - this.personalCarZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.001 && dist < 3.1) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const overlap = 3.1 - dist;
+        this.carX += nx * overlap * 0.5;
+        this.carZ += nz * overlap * 0.5;
+        this.personalCarX -= nx * overlap * 0.5;
+        this.personalCarZ -= nz * overlap * 0.5;
+        this.car.position.set(this.personalCarX, 0, this.personalCarZ);
+        const vn = this.carVx * nx + this.carVz * nz;
+        if (vn < 0) {
+          this.carVx -= 1.4 * vn * nx;
+          this.carVz -= 1.4 * vn * nz;
+          if (-vn > 5) {
+            this.audio.crash(clamp(-vn / 24, 0.2, 1));
+            this.shake = Math.max(this.shake, 0.2);
+            this.shakeT = 0.2;
+          }
+        }
+      }
+      this.activeBotCar.x = this.carX;
+      this.activeBotCar.z = this.carZ;
+      this.activeBotCar.yaw = this.carYaw;
+      this.activeBotCar.vx = this.carVx;
+      this.activeBotCar.vz = this.carVz;
+      this.activeBotCar.speed = this.carSpeed;
+    }
+
     this.x = this.carX;
     this.z = this.carZ;
     this.yaw = this.carYaw;
     this.pitch = approach(this.pitch, 0, dt * 5);
-    this.vx = fx * this.carSpeed;
-    this.vz = fz * this.carSpeed;
+    this.vx = this.carVx;
+    this.vz = this.carVz;
     this.carSpin += this.carSpeed * dt * 2.2;
-    for (const wheel of this.carWheels) {
-      if (wheel.userData.spin) wheel.rotateX(this.carSpeed * dt * 2.2);
+    if (!this.activeBotCar) {
+      for (const wheel of this.carWheels) {
+        if (wheel.userData.spin) wheel.rotateX(this.carSpeed * dt * 2.2);
+      }
     }
     this.placeCar();
 
-    const kmh = Math.abs(this.carSpeed) * 3.6;
+    const kmh = Math.hypot(this.carVx, this.carVz) * 3.6;
     if (kmh > 20) {
       for (const npc of this.npcs) {
         if (npc.state === "dead" || npc.state === "drive" || npc.flash > 0.2) continue;
@@ -1034,15 +1367,37 @@ export class PortGame {
     this.parachuteOpen = false;
     this.carDriver.visible = false;
     this.parachuteGroup.visible = false;
+    this.activeBotCar = null;
+    this.car.add(this.carDriver);
+    this.carVx = 0;
+    this.carVz = 0;
+    this.carAngVel = 0;
+    this.carBodyPitch = 0;
+    this.carBodyRoll = 0;
+    this.personalCarX = -44;
+    this.personalCarZ = 32;
+    this.personalCarYaw = 0;
+    this.drinkType = "none";
+    this.drinkTimer = 0;
+    this.handOffTimer = 0;
+    this.barmanServeT = 0;
+    this.handOffCup.visible = false;
+    this.viewEspresso.visible = false;
+    this.viewCocktail.visible = false;
     for (const car of this.botCars) {
       car.driver = null;
       car.speed = 0;
+      car.vx = 0;
+      car.vz = 0;
+      car.angVel = 0;
+      car.tiltPitch = 0;
+      car.tiltRoll = 0;
       car.x = car.spawnX;
       car.z = car.spawnZ;
       car.yaw = car.spawnYaw;
       car.wpIdx = car.spawnWp;
       car.mesh.position.set(car.x, 0, car.z);
-      car.mesh.rotation.y = car.yaw;
+      car.mesh.rotation.set(0, car.yaw, 0);
     }
     this.civilSpawned = 0;
     this.x = -44;
@@ -1537,6 +1892,37 @@ export class PortGame {
       }
     }
 
+    // Animation remise en main propre de la boisson par le Barman Rico
+    if (this.barmanServeT > 0) this.barmanServeT = Math.max(0, this.barmanServeT - dt);
+    if (this.handOffTimer > 0) {
+      this.handOffTimer = Math.max(0, this.handOffTimer - dt);
+      const t = 1 - this.handOffTimer / 0.75;
+      const sx = CAFE.barmanX;
+      const sy = 1.25;
+      const sz = CAFE.barmanZ + 0.55;
+      const ex = this.x - Math.sin(this.yaw) * 0.45 + Math.cos(this.yaw) * 0.2;
+      const ey = (this.seated ? 1.02 : 1.38);
+      const ez = this.z - Math.cos(this.yaw) * 0.45 - Math.sin(this.yaw) * 0.2;
+      const arc = Math.sin(t * Math.PI) * 0.22;
+      this.handOffCup.visible = true;
+      this.handOffCup.position.set(sx + (ex - sx) * t, sy + (ey - sy) * t + arc, sz + (ez - sz) * t);
+      this.handOffCup.rotation.y += dt * 4;
+      if (this.handOffTimer <= 0) {
+        this.handOffCup.visible = false;
+      }
+    }
+    if (this.drinkTimer > 0) {
+      if (this.weaponOut || this.riding) {
+        this.drinkTimer = 0;
+        this.drinkType = "none";
+      } else {
+        this.drinkTimer = Math.max(0, this.drinkTimer - dt);
+        if (this.drinkTimer <= 0) this.drinkType = "none";
+      }
+    }
+
+    this.tickBotCarsPhysics(dt);
+
     for (const npc of this.npcs) this.tickNpc(npc, dt);
     this.separate();
     for (const npc of this.npcs) {
@@ -1749,6 +2135,100 @@ export class PortGame {
     }
   }
 
+  private tickBotCarsPhysics(dt: number) {
+    // Collisions voiture-contre-voiture entre toutes les voitures des rues
+    for (let i = 0; i < this.botCars.length; i++) {
+      const a = this.botCars[i];
+      if (a === this.activeBotCar) continue;
+      for (let j = i + 1; j < this.botCars.length; j++) {
+        const b = this.botCars[j];
+        if (b === this.activeBotCar) continue;
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = 3.1;
+        if (dist > 0.001 && dist < minDist) {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = minDist - dist;
+          const totalM = a.mass + b.mass;
+          a.x += nx * overlap * (b.mass / totalM);
+          a.z += nz * overlap * (b.mass / totalM);
+          b.x -= nx * overlap * (a.mass / totalM);
+          b.z -= nz * overlap * (a.mass / totalM);
+          const rvx = a.vx - b.vx;
+          const rvz = a.vz - b.vz;
+          const relVn = rvx * nx + rvz * nz;
+          if (relVn < 0) {
+            const jImp = (-1.5 * relVn) / (1 / a.mass + 1 / b.mass);
+            a.vx += (jImp / a.mass) * nx;
+            a.vz += (jImp / a.mass) * nz;
+            b.vx -= (jImp / b.mass) * nx;
+            b.vz -= (jImp / b.mass) * nz;
+          }
+        }
+      }
+    }
+
+    // Intégration physique de chaque voiture des rues (friction, rotation, murs, suspension)
+    for (const car of this.botCars) {
+      if (car === this.activeBotCar) continue;
+      const fx = -Math.sin(car.yaw);
+      const fz = -Math.cos(car.yaw);
+      const rx = Math.cos(car.yaw);
+      const rz = -Math.sin(car.yaw);
+      let vFwd = car.vx * fx + car.vz * fz;
+      let vLat = car.vx * rx + car.vz * rz;
+
+      // Frottements si aucun bot ne conduit (ou frein à main léger)
+      if (!car.driver) {
+        vFwd *= Math.exp(-2.4 * dt);
+      }
+      vLat *= Math.exp(-7.5 * dt);
+
+      car.vx = fx * vFwd + rx * vLat;
+      car.vz = fz * vFwd + rz * vLat;
+      car.speed = vFwd;
+      car.yaw += car.angVel * dt;
+      car.angVel *= Math.exp(-5.0 * dt);
+
+      const nx = car.x + car.vx * dt;
+      const nz = car.z + car.vz * dt;
+      const solved = resolveCircle(nx, nz, 1.55, this.colliders);
+      const px = solved.x - nx;
+      const pz = solved.z - nz;
+      const pLen = Math.hypot(px, pz);
+      if (pLen > 0.015) {
+        const wnx = px / pLen;
+        const wnz = pz / pLen;
+        const vn = car.vx * wnx + car.vz * wnz;
+        if (vn < 0) {
+          car.vx -= 1.35 * vn * wnx;
+          car.vz -= 1.35 * vn * wnz;
+          car.vx *= 0.8;
+          car.vz *= 0.8;
+        }
+      }
+      car.x = clamp(solved.x, -WORLD + 4, WORLD - 4);
+      car.z = clamp(solved.z, -WORLD + 4, WORLD - 4);
+      car.tiltPitch = approach(car.tiltPitch, 0, 0.4 * dt);
+      car.tiltRoll = approach(car.tiltRoll, clamp(vLat * 0.008, -0.09, 0.09), 0.5 * dt);
+      car.mesh.position.set(car.x, 0, car.z);
+      car.mesh.rotation.order = "YXZ";
+      car.mesh.rotation.set(car.tiltPitch, car.yaw, car.tiltRoll);
+
+      // Si une voiture sans joueur fonce sur un piéton suite à un choc
+      if (Math.hypot(car.vx, car.vz) > 7) {
+        for (const npc of this.npcs) {
+          if (npc.state === "dead" || npc.state === "drive" || npc.flash > 0.2) continue;
+          if (Math.hypot(npc.x - car.x, npc.z - car.z) < 2.1) {
+            this.damageNpc(npc, 35, false);
+          }
+        }
+      }
+    }
+  }
+
   private tickNpc(npc: Npc, dt: number) {
     if (npc.state === "dead") {
       npc.deadT += dt;
@@ -1763,10 +2243,12 @@ export class PortGame {
     const see = dist < 32 && dot > 0.34 && losClear(npc.x, npc.z, this.x, this.z, this.los);
     if (npc.robbedCd > 0) npc.robbedCd = Math.max(0, npc.robbedCd - dt);
     if (npc.isBarman) {
+      const serveForward = this.barmanServeT > 0 ? Math.sin((this.barmanServeT / 0.9) * Math.PI) * 0.35 : 0;
       npc.x = CAFE.barmanX;
-      npc.z = CAFE.barmanZ;
+      npc.z = CAFE.barmanZ + serveForward;
       npc.state = "cafe";
-      this.faceToward(npc, this.x, this.z, dt, 3);
+      if (this.barmanServeT > 0) npc.phase += dt * 10;
+      this.faceToward(npc, this.x, this.z, dt, 4);
       return;
     }
     if (npc.isDeskOfficer) {
@@ -1844,7 +2326,7 @@ export class PortGame {
       const wdx = wp.x - car.x;
       const wdz = wp.z - car.z;
       const wdist = Math.hypot(wdx, wdz);
-      if (wdist < 4.5) {
+      if (wdist < 5.0) {
         car.wpIdx = (car.wpIdx + 1) % BOT_ROAD_LOOP.length;
       } else {
         const desired = Math.atan2(-wdx, -wdz);
@@ -1854,22 +2336,22 @@ export class PortGame {
         else car.yaw += Math.sign(diff) * turnRate;
       }
       const pDist = Math.hypot(this.x - car.x, this.z - car.z);
-      const targetSpeed = pDist < 6.5 ? 0 : 12.5;
-      car.speed = approach(car.speed, targetSpeed, (targetSpeed === 0 ? 18 : 10) * dt);
-      const cfx = -Math.sin(car.yaw);
-      const cfz = -Math.cos(car.yaw);
-      const nx = car.x + cfx * car.speed * dt;
-      const nz = car.z + cfz * car.speed * dt;
-      const solved = resolveCircle(nx, nz, 1.85, this.colliders);
-      car.x = clamp(solved.x, -WORLD + 4, WORLD - 4);
-      car.z = clamp(solved.z, -WORLD + 4, WORLD - 4);
-      car.mesh.position.set(car.x, 0, car.z);
-      car.mesh.rotation.y = car.yaw;
+      const targetSpeed = pDist < 6.5 ? 0 : 13.0;
+      const fx = -Math.sin(car.yaw);
+      const fz = -Math.cos(car.yaw);
+      const curFwd = car.vx * fx + car.vz * fz;
+      const nextFwd = approach(curFwd, targetSpeed, (targetSpeed === 0 ? 18 : 11) * dt);
+      const dv = nextFwd - curFwd;
+      car.vx += fx * dv;
+      car.vz += fz * dv;
+      car.speed = nextFwd;
       npc.x = car.x;
       npc.z = car.z;
       npc.yaw = car.yaw;
       if (npc.aiT <= 0) {
         car.speed = 0;
+        car.vx = 0;
+        car.vz = 0;
         car.driver = null;
         npc.car = null;
         const exitPos = resolveCircle(car.x + Math.cos(car.yaw) * 2.3, car.z - Math.sin(car.yaw) * 2.3, 0.4, this.colliders);
@@ -2281,9 +2763,17 @@ export class PortGame {
 
     const weapon = this.weaponIndex;
     const showGun = this.mode !== "menu" && !this.riding && this.weaponOut;
+    const showDrink = this.mode !== "menu" && !this.riding && !this.weaponOut && this.drinkTimer > 0 && this.handOffTimer <= 0;
     for (let i = 0; i < this.guns.length; i++) this.guns[i].visible = i === weapon && showGun;
     for (let i = 0; i < this.flashes.length; i++) {
       this.flashes[i].visible = i === weapon && this.muzzle > 0 && this.mode === "play" && !this.riding && this.weaponOut;
+    }
+    this.viewEspresso.visible = showDrink && this.drinkType === "espresso";
+    this.viewCocktail.visible = showDrink && this.drinkType === "cocktail";
+    if (showDrink) {
+      const sip = Math.max(0, Math.sin(this.clock * 2.2)) * 0.08;
+      this.drinkRoot.position.set(this.swayX * 0.03 - sip * 0.6, this.swayY * 0.02 + sip * 1.1, sip * 0.9);
+      this.drinkRoot.rotation.set(sip * 1.8, this.swayX * 0.15, sip * 0.8);
     }
 
     // Réaction des bots si le joueur sort son arme à proximité
@@ -2320,7 +2810,7 @@ export class PortGame {
 
     this.renderer.clear();
     this.renderer.render(this.scene, this.camera);
-    if (this.mode !== "menu" && !this.riding && this.weaponOut) {
+    if (this.mode !== "menu" && !this.riding && (this.weaponOut || showDrink)) {
       this.renderer.clearDepth();
       this.renderer.render(this.viewScene, this.viewCamera);
     }
@@ -2341,11 +2831,14 @@ export class PortGame {
       if (kit.ready) blips.push({ x: kit.x, z: kit.z, k: "m" });
     }
 
-    const distCar = Math.hypot(this.x - this.carX, this.z - this.carZ);
+    const pCarX = this.activeBotCar ? this.personalCarX : this.carX;
+    const pCarZ = this.activeBotCar ? this.personalCarZ : this.carZ;
+    const distCar = Math.hypot(this.x - pCarX, this.z - pCarZ);
     const distPlane = Math.hypot(this.x - this.planeX, this.z - this.planeZ);
     const distDoor = Math.hypot(this.x - CAFE.doorX, this.z - CAFE.doorZ);
     const distPdDoor = Math.hypot(this.x - POLICE_STATION.doorX, this.z - POLICE_STATION.doorZ);
-    const nearCar = this.vehicleMode === "none" && distCar < 5.0;
+    const nearBotCar = this.vehicleMode === "none" ? this.nearestBotCar(5.0) : null;
+    const nearCar = this.vehicleMode === "none" && (distCar < 5.0 || nearBotCar !== null);
     const nearPlane = this.vehicleMode === "none" && distPlane < 5.8 && this.planeY < 2.5;
     const nearDoor = this.vehicleMode === "none" && distDoor < 3.4;
     const nearPdDoor = this.vehicleMode === "none" && distPdDoor < 3.4;
@@ -2362,7 +2855,7 @@ export class PortGame {
     if (this.playerY > 0.5 && !this.parachuteOpen) vehiclePrompt = "ESPACE · OUVRIR LE PARACHUTE !";
     else if (this.playerY > 0.5 && this.parachuteOpen) vehiclePrompt = "PARACHUTE OUVERT · W/A/S/D POUR DIRIGER";
     else if (this.seated) vehiclePrompt = "E · SE LEVER DE LA CHAISE";
-    else if (this.vehicleMode === "car") vehiclePrompt = "F · DESCENDRE DE LA SUPERCAR";
+    else if (this.vehicleMode === "car") vehiclePrompt = this.activeBotCar ? `F · DESCENDRE (${this.activeBotCar.name.toUpperCase()})` : "F · DESCENDRE DE LA SUPERCAR";
     else if (this.vehicleMode === "plane") vehiclePrompt = this.planeY > 2.0 ? "F · SAUTER EN CHUTE LIBRE" : "F · DESCENDRE DE L'AVION";
     else if (nearDoor) vehiclePrompt = this.cafeDoorOpen ? "E · FERMER LA PORTE DU CAFÉ" : "E · OUVRIR LA PORTE DU CAFÉ";
     else if (nearPdDoor) vehiclePrompt = this.policeDoorOpen ? "E · FERMER LE COMMISSARIAT" : "E · OUVRIR LE COMMISSARIAT";
@@ -2375,6 +2868,7 @@ export class PortGame {
     }
     else if (nearSeat) vehiclePrompt = "E · S'ASSEOIR SUR LA CHAISE";
     else if (nearPlane) vehiclePrompt = "F · PILOTER L'AVION";
+    else if (nearBotCar) vehiclePrompt = nearBotCar.driver ? `F · VOLER ${nearBotCar.name.toUpperCase()}` : `F · CONDUIRE ${nearBotCar.name.toUpperCase()}`;
     else if (nearCar) vehiclePrompt = "F · CONDUIRE LA SUPERCAR";
 
     const currentSpeed = this.vehicleMode === "plane" ? this.planeSpeed : this.vehicleMode === "car" ? this.carSpeed : 0;
@@ -2386,8 +2880,12 @@ export class PortGame {
     if (this.vehicleMode !== "plane") {
       blips.push({ x: this.planeX, z: this.planeZ, k: "plane" });
     }
-    if (this.vehicleMode !== "car") {
-      blips.push({ x: this.carX, z: this.carZ, k: "car" });
+    if (this.vehicleMode !== "car" || this.activeBotCar) {
+      blips.push({ x: pCarX, z: pCarZ, k: "car" });
+    }
+    for (const bCar of this.botCars) {
+      if (bCar === this.activeBotCar) continue;
+      blips.push({ x: bCar.x, z: bCar.z, k: "car" });
     }
 
     this.onHud({
@@ -2702,8 +3200,16 @@ export class PortGame {
         } else {
           this.money -= 5;
           this.health = Math.min(100, this.health + 25);
-          this.audio.pickup();
-          this.dialogue = { ...this.dialogue, text: "Et voilà ton espresso bien chaud ! (+25 Santé, -5 $)" };
+          this.weaponOut = false;
+          this.drinkType = "espresso";
+          this.drinkTimer = 5.5;
+          this.handOffTimer = 0.75;
+          this.barmanServeT = 0.9;
+          this.audio.serveDrink();
+          this.message = "Barman Rico vous tend un espresso bien chaud en main propre ! (+25 Santé, -5 $)";
+          this.msgT = 3.2;
+          this.closeDialogue();
+          return;
         }
       } else if (choiceId === "cocktail") {
         if (this.money < 12) {
@@ -2711,8 +3217,16 @@ export class PortGame {
         } else {
           this.money -= 12;
           this.health = Math.min(100, this.health + 50);
-          this.audio.pickup();
-          this.dialogue = { ...this.dialogue, text: "Un cocktail tropical bien frais ! (+50 Santé, -12 $)" };
+          this.weaponOut = false;
+          this.drinkType = "cocktail";
+          this.drinkTimer = 6.5;
+          this.handOffTimer = 0.75;
+          this.barmanServeT = 0.9;
+          this.audio.serveDrink();
+          this.message = "Barman Rico vous sert un cocktail Vice City en main propre ! (+50 Santé, -12 $)";
+          this.msgT = 3.2;
+          this.closeDialogue();
+          return;
         }
       }
     } else {

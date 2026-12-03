@@ -110,6 +110,17 @@ export class GameAudio {
     this.blip(760, 0.09, 0.05);
   }
 
+  crash(intensity = 1) {
+    const vol = Math.min(0.42, 0.14 + intensity * 0.24);
+    this.burst(55, 0.18, "sawtooth", vol, 260);
+    this.burst(110, 0.12, "square", vol * 0.6, 540);
+  }
+
+  serveDrink() {
+    this.blip(680, 0.05, 0.05);
+    this.blip(940, 0.08, 0.04);
+  }
+
   wave() {
     this.blip(311, 0.14, 0.06);
   }
