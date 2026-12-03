@@ -59,7 +59,7 @@ type Npc = ActorVisual & {
   yaw: number;
   hp: number;
   maxHp: number;
-  state: "patrol" | "chase" | "attack" | "flee" | "toCar" | "drive" | "cafe" | "toCafe" | "dead";
+  state: "patrol" | "pause" | "talk" | "chase" | "attack" | "flee" | "toCar" | "drive" | "cafe" | "toCafe" | "dead";
   node: number;
   prev: number;
   see: number;
@@ -68,6 +68,7 @@ type Npc = ActorVisual & {
   deadT: number;
   flash: number;
   car: BotCar | null;
+  talkPartner?: Npc | null;
   aiT: number;
   robbedCd: number;
 };
@@ -1953,14 +1954,16 @@ export class PortGame {
       npc.group.rotation.y = npc.yaw + Math.PI;
       npc.group.rotation.x = 0;
       if (npc.kind === "hostile") npc.bar.scale.x = clamp(npc.hp / npc.maxHp, 0.05, 1);
-      const moving = npc.state === "patrol" || npc.state === "chase" || npc.state === "flee" || npc.state === "toCar";
+      const running = npc.state === "chase" || npc.state === "flee";
+      const walking = npc.state === "patrol" || npc.state === "toCar" || npc.state === "toCafe";
+      const moving = running || walking;
       if (npc.mixer) {
-        const gait = moving && npc.run ? "run" : "idle";
+        const gait = running && npc.run ? "run" : walking && npc.walk ? "walk" : "idle";
         if (npc.gait !== gait) {
-          const prev = npc.gait === "run" ? npc.run : npc.idle;
-          const next = gait === "run" ? npc.run : npc.idle;
-          prev?.fadeOut(0.12);
-          next?.reset().fadeIn(0.12).play();
+          const prev = npc.gait === "run" ? npc.run : npc.gait === "walk" ? npc.walk : npc.idle;
+          const next = gait === "run" ? npc.run : gait === "walk" ? npc.walk : npc.idle;
+          prev?.fadeOut(0.14);
+          next?.reset().fadeIn(0.14).play();
           npc.gait = gait;
         }
         npc.mixer.update(dt);
@@ -2258,6 +2261,11 @@ export class PortGame {
       this.faceToward(npc, this.x, this.z, dt, 3);
       return;
     }
+    // Si le joueur est en train de discuter avec ce PNJ, il s'arrête et le regarde
+    if (this.dialogue?.npcId === npc.id && npc.state !== "drive") {
+      this.faceToward(npc, this.x, this.z, dt, 6);
+      return;
+    }
     if (npc.kind === "hostile") {
       if (npc.isPolice && this.wanted > 0 && this.mode === "play" && this.playerY < 1.5) {
         if ((this.vehicleMode === "none" || Math.abs(this.carSpeed) < 3) && dist < 1.45) {
@@ -2382,15 +2390,67 @@ export class PortGame {
           this.steer(npc, car.x, car.z, dt, 2.3);
         }
       }
-    } else if (npc.see > 0) {
-      npc.see -= dt;
+    } else if (npc.state === "pause") {
+      npc.aiT -= dt;
+      if (dist < 4.5) this.faceToward(npc, this.x, this.z, dt, 2.2);
+      if (this.weaponOut && see && dist < 8.5) {
+        npc.see = 3.2;
+        npc.state = "flee";
+      } else if (npc.aiT <= 0) {
+        npc.state = "patrol";
+        npc.aiT = 8 + Math.random() * 10;
+      }
+    } else if (npc.state === "talk") {
+      npc.aiT -= dt;
+      const partner = npc.talkPartner;
+      if (partner && partner.state !== "dead") {
+        this.faceToward(npc, partner.x, partner.z, dt, 4.0);
+      }
+      if (this.weaponOut && see && dist < 8.5) {
+        npc.talkPartner = null;
+        npc.see = 3.2;
+        npc.state = "flee";
+      } else if (npc.aiT <= 0 || !partner || partner.state === "dead") {
+        npc.talkPartner = null;
+        npc.state = "patrol";
+        npc.aiT = 10 + Math.random() * 10;
+      }
+    } else if (npc.see > 0 || (this.weaponOut && see && dist < 8.5)) {
+      npc.see = npc.see > 0 ? npc.see - dt : 2.8;
       npc.state = "flee";
-      this.steer(npc, npc.x - (dx / dist) * 10, npc.z - (dz / dist) * 10, dt, 3.6);
+      this.steer(npc, npc.x - (dx / dist) * 10, npc.z - (dz / dist) * 10, dt, 3.8);
       npc.phase += dt * 9;
     } else {
       npc.state = "patrol";
       this.steerPatrol(npc, dt, 1.45);
       npc.aiT -= dt;
+      // Pause naturelle ou discussion spontanée avec un autre passant
+      if (npc.aiT <= 0) {
+        const peer = this.npcs.find(
+          (o) =>
+            o.id !== npc.id &&
+            o.kind === "civil" &&
+            !o.isBarman &&
+            !o.isDeskOfficer &&
+            o.state === "patrol" &&
+            Math.hypot(o.x - npc.x, o.z - npc.z) < 2.5,
+        );
+        if (peer) {
+          const dur = 4.0 + Math.random() * 3.0;
+          npc.state = "talk";
+          npc.talkPartner = peer;
+          npc.aiT = dur;
+          peer.state = "talk";
+          peer.talkPartner = npc;
+          peer.aiT = dur;
+          return;
+        }
+        if (Math.random() < 0.28) {
+          npc.state = "pause";
+          npc.aiT = 2.0 + Math.random() * 2.5;
+          return;
+        }
+      }
       if (npc.aiT <= 0 && this.botCars.length > 0) {
         const free = this.botCars.filter((c) => !c.driver);
         if (free.length > 0) {
@@ -3069,7 +3129,6 @@ export class PortGame {
       speaker,
       role,
       text: "...",
-      messages: [],
       loading: true,
       hasInput: true,
       choices: this.buildChoicesForNpc(npc, []),
@@ -3092,10 +3151,14 @@ export class PortGame {
         this.dialogue = {
           ...this.dialogue,
           text: turn.reply,
-          messages: [{ from: "npc", text: turn.reply }],
           choices: this.buildChoicesForNpc(npc, turn.suggestions),
           loading: false,
         };
+        this.audio.speakNpc(turn.reply, npc.id, {
+          isBarman: npc.isBarman,
+          isDeskOfficer: npc.isDeskOfficer,
+          isPolice: npc.isPolice,
+        });
         this.emitSoon = true;
       }
     });
@@ -3133,9 +3196,7 @@ export class PortGame {
       kind: npc.kind,
     };
 
-    const prevMsgs = this.dialogue.messages ?? [];
-    const withPlayer = [...prevMsgs, { from: "player" as const, text }];
-    this.dialogue = { ...this.dialogue, messages: withPlayer, loading: true };
+    this.dialogue = { ...this.dialogue, loading: true };
     this.emitSoon = true;
 
     void chatWithNpc(npcInfo, text, ctx).then((turn) => {
@@ -3143,10 +3204,14 @@ export class PortGame {
         this.dialogue = {
           ...this.dialogue,
           text: turn.reply,
-          messages: [...withPlayer, { from: "npc", text: turn.reply }],
           choices: this.buildChoicesForNpc(npc, turn.suggestions),
           loading: false,
         };
+        this.audio.speakNpc(turn.reply, npc.id, {
+          isBarman: npc.isBarman,
+          isDeskOfficer: npc.isDeskOfficer,
+          isPolice: npc.isPolice,
+        });
         this.emitSoon = true;
       }
     });
@@ -3262,6 +3327,7 @@ export class PortGame {
 
   closeDialogue() {
     this.dialogue = null;
+    this.audio.stopSpeech();
     this.emitSoon = true;
     this.tryLock();
   }

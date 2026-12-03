@@ -8,6 +8,7 @@ import { BLOCKS, AIRPORT, type BlockStyle } from "@/game/layout";
 export type ActorTemplate = {
   root: THREE.Object3D;
   idle: THREE.AnimationClip | null;
+  walk?: THREE.AnimationClip | null;
   run: THREE.AnimationClip | null;
 };
 
@@ -294,6 +295,48 @@ export async function loadModelKit(): Promise<ModelKit> {
     console.warn("Soldier.glb non chargé:", err);
   }
 
+  // Modèles humains texturés supplémentaires (characterMedium.fbx + textures survivants)
+  try {
+    const texLoader = new THREE.TextureLoader();
+    const [charBase, idleFbx, runFbx] = await Promise.all([
+      fbx.loadAsync("./models/characters/characterMedium.fbx"),
+      fbx.loadAsync("./models/characters/idle.fbx"),
+      fbx.loadAsync("./models/characters/run.fbx"),
+    ]);
+    const idleClip = idleFbx.animations[0] ?? null;
+    const runClip = runFbx.animations[0] ?? null;
+    for (const texFile of ["survivorMaleB.png", "survivorFemaleA.png"]) {
+      try {
+        const tex = await texLoader.loadAsync(`./models/characters/${texFile}`);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const skinned = cloneSkinned(charBase) as THREE.Group;
+        skinned.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.material = new THREE.MeshStandardMaterial({
+            map: tex,
+            roughness: 0.72,
+            metalness: 0.04,
+            envMapIntensity: 0.85,
+          });
+          m.castShadow = true;
+          m.receiveShadow = true;
+        });
+        civils.push(
+          prepareGltfCharacter(
+            skinned,
+            [idleClip, runClip].filter((c): c is THREE.AnimationClip => c !== null),
+            { height: 1.78 },
+          ),
+        );
+      } catch (err) {
+        console.warn(`Texture ${texFile} non chargée:`, err);
+      }
+    }
+  } catch (err) {
+    console.warn("characterMedium.fbx non chargé:", err);
+  }
+
   const actor: THREE.Object3D | null = civils[0]?.root ?? null;
   const idle: THREE.AnimationClip | null = civils[0]?.idle ?? null;
   const run: THREE.AnimationClip | null = civils[0]?.run ?? null;
@@ -313,6 +356,14 @@ function prepareGltfCharacter(
     if (mesh.isMesh) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        if (std && "roughness" in std) {
+          std.roughness = Math.max(0.45, Math.min(0.85, std.roughness || 0.72));
+          std.envMapIntensity = 0.85;
+        }
+      }
       if (opts.hideMeshes && opts.hideMeshes.some((m) => mesh.name.includes(m))) {
         mesh.visible = false;
       }
@@ -350,9 +401,10 @@ function prepareGltfCharacter(
   };
 
   const idle = findClip("idle_neutral", "idle", "stand") ?? animations[0] ?? null;
-  const run = findClip("walk", "run", "sprint") ?? animations[1] ?? animations[0] ?? null;
+  const walk = findClip("walk") ?? animations[1] ?? animations[0] ?? null;
+  const run = findClip("run", "sprint") ?? walk;
 
-  return { root, idle, run };
+  return { root, idle, walk, run };
 }
 
 export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {

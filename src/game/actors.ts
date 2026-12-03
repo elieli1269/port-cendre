@@ -38,13 +38,15 @@ export type ActorVisual = {
   cloth: THREE.MeshStandardMaterial;
   mixer: THREE.AnimationMixer | null;
   idle: THREE.AnimationAction | null;
+  walk: THREE.AnimationAction | null;
   run: THREE.AnimationAction | null;
-  gait: "idle" | "run";
+  gait: "idle" | "walk" | "run";
 };
 
 export type ActorTemplate = {
   root: THREE.Object3D;
   idle: THREE.AnimationClip | null;
+  walk?: THREE.AnimationClip | null;
   run: THREE.AnimationClip | null;
 };
 
@@ -133,7 +135,7 @@ export function makeActor(kind: "hostile" | "civil"): ActorVisual {
   bar.visible = kind === "hostile";
   group.add(bar);
 
-  return { group, legs: [legL, legR], arms: [armL, armR], bar, cloth, mixer: null, idle: null, run: null, gait: "idle" };
+  return { group, legs: [legL, legR], arms: [armL, armR], bar, cloth, mixer: null, idle: null, walk: null, run: null, gait: "idle" };
 }
 
 const blankLimbs = (): Pick<ActorVisual, "legs" | "arms"> => ({
@@ -183,6 +185,8 @@ function makeRigged(kind: "hostile" | "civil", template?: ActorTemplate): ActorV
 
   const mixer = new THREE.AnimationMixer(model);
   const idle = source.idle ? mixer.clipAction(source.idle) : null;
+  const walkClip = source.walk ?? source.run;
+  const walk = walkClip ? mixer.clipAction(walkClip) : null;
   const run = source.run ? mixer.clipAction(source.run) : null;
   idle?.play();
 
@@ -205,6 +209,7 @@ function makeRigged(kind: "hostile" | "civil", template?: ActorTemplate): ActorV
     cloth,
     mixer,
     idle,
+    walk,
     run,
     gait: "idle",
   };
@@ -219,10 +224,14 @@ export function upgradeActor(actor: ActorVisual, kind: "hostile" | "civil") {
   actor.cloth = next.cloth;
   actor.mixer = next.mixer;
   actor.idle = next.idle;
+  actor.walk = next.walk;
   actor.run = next.run;
   if (actor.gait === "run") {
     actor.idle?.stop();
     actor.run?.reset().play();
+  } else if (actor.gait === "walk") {
+    actor.idle?.stop();
+    actor.walk?.reset().play();
   }
   actor.legs = next.legs;
   actor.arms = next.arms;

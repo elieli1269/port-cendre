@@ -351,33 +351,15 @@ export function PortCendre() {
               </button>
             </div>
           </div>
-          <div className="my-2.5 flex max-h-44 flex-col gap-2 overflow-y-auto pr-1">
-            {(hud.dialogue.messages && hud.dialogue.messages.length > 0
-              ? hud.dialogue.messages
-              : !hud.dialogue.loading
-                ? [{ from: "npc" as const, text: hud.dialogue.text }]
-                : []
-            ).map((m, i) => (
-              <div
-                key={i}
-                className={
-                  m.from === "player"
-                    ? "ml-6 self-end border-r-2 border-cyan-400 bg-cyan-500/10 px-3 py-1.5 text-right text-xs text-fg"
-                    : "mr-6 self-start border-l-2 border-amber-400 bg-amber-500/10 px-3 py-1.5 text-left text-sm text-fg"
-                }
-              >
-                <span className="mr-1.5 text-[10px] font-bold tracking-wider uppercase opacity-70">
-                  {m.from === "player" ? "Vous" : hud.dialogue?.speaker} :
-                </span>
-                <span>{m.from === "npc" ? `« ${m.text} »` : m.text}</span>
-              </div>
-            ))}
-            {hud.dialogue.loading && (
-              <div className="mr-6 self-start border-l-2 border-amber-400/50 px-3 py-1 text-xs text-amber-300 animate-pulse">
-                {hud.dialogue.speaker} réfléchit...
-              </div>
+          <p className="my-3 border-l-2 border-amber-400 pl-3 text-sm text-fg">
+            {hud.dialogue.loading ? (
+              <span className="animate-pulse text-amber-300">
+                🔊 {hud.dialogue.speaker} réfléchit...
+              </span>
+            ) : (
+              <>🔊 « {hud.dialogue.text} »</>
             )}
-          </div>
+          </p>
           {hud.dialogue.hasInput && (
             <form
               className="mb-2 flex gap-1.5"

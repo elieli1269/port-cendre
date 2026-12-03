@@ -283,4 +283,37 @@ export class GameAudio {
       og.disconnect();
     };
   }
+
+  speakNpc(text: string, npcId: number, opts?: { isBarman?: boolean; isDeskOfficer?: boolean; isPolice?: boolean }) {
+    if (this.muted || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const clean = text.replace(/[«»]/g, "").trim();
+    if (!clean) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = "fr-FR";
+    const voices = synth.getVoices();
+    const frVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("fr"));
+    if (frVoices.length > 0) {
+      utter.voice = frVoices[npcId % frVoices.length];
+    }
+    if (opts?.isBarman) {
+      utter.pitch = 0.92;
+      utter.rate = 1.03;
+    } else if (opts?.isDeskOfficer || opts?.isPolice) {
+      utter.pitch = 0.84;
+      utter.rate = 0.98;
+    } else {
+      utter.pitch = 0.88 + (npcId % 5) * 0.08;
+      utter.rate = 1.0 + (npcId % 3) * 0.04;
+    }
+    utter.volume = 0.95;
+    synth.speak(utter);
+  }
+
+  stopSpeech() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }
 }
