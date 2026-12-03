@@ -642,14 +642,34 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const ch = CAFE.h;
   const wt = 0.35;
 
-  // Sol & Toit du Café
+  // Sol & Plafond chaleureux du Café
+  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xe6d3be, roughness: 0.85 });
   addCafeWall(cx, 0.03, cz, hw * 2, 0.06, hd * 2, false, floorMat);
-  addCafeWall(cx, ch + 0.15, cz, hw * 2 + 0.6, 0.3, hd * 2 + 0.6, false, trimMat);
+  addCafeWall(cx, ch + 0.15, cz, hw * 2 + 0.6, 0.3, hd * 2 + 0.6, false, ceilingMat);
 
-  // Murs arrière, gauche, droit
+  // Murs arrière, gauche, droit + boiseries basses
   addCafeWall(cx, ch / 2, cz + hd - wt / 2, hw * 2, ch, wt);
   addCafeWall(cx - hw + wt / 2, ch / 2, cz, wt, ch, hd * 2);
   addCafeWall(cx + hw - wt / 2, ch / 2, cz, wt, ch, hd * 2);
+  addCafeWall(cx, 0.55, cz + hd - wt - 0.04, hw * 2 - 0.4, 1.1, 0.08, false, trimMat);
+  addCafeWall(cx - hw + wt + 0.04, 0.55, cz, 0.08, 1.1, hd * 2 - 0.4, false, trimMat);
+  addCafeWall(cx + hw - wt - 0.04, 0.55, cz, 0.08, 1.1, hd * 2 - 0.4, false, trimMat);
+
+  // Cadres lumineux Vice City sur les murs latéraux
+  const artMat1 = new THREE.MeshStandardMaterial({ color: 0xff2a85, emissive: 0xff2a85, emissiveIntensity: 0.65, roughness: 0.3 });
+  const artMat2 = new THREE.MeshStandardMaterial({ color: 0x00d4ff, emissive: 0x00d4ff, emissiveIntensity: 0.65, roughness: 0.3 });
+  for (const [ax, az, mat] of [
+    [cx - hw + wt + 0.06, cz - 1.2, artMat1],
+    [cx - hw + wt + 0.06, cz + 1.8, artMat2],
+    [cx + hw - wt - 0.06, cz - 1.2, artMat2],
+    [cx + hw - wt - 0.06, cz + 1.8, artMat1],
+  ] as const) {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 1.45), trimMat);
+    frame.position.set(ax, 2.35, az);
+    const canvasArt = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 1.25), mat);
+    canvasArt.position.set(ax, 2.35, az);
+    cafeGroup.add(frame, canvasArt);
+  }
 
   // Façade avant (z = cz - hd) avec ouverture de porte au centre (doorWidth = 2.2)
   const fz = cz - hd + wt / 2;
@@ -675,47 +695,101 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   sign.position.set(cx, 3.65, cz - hd - 0.15);
   cafeGroup.add(sign);
 
-  // Comptoir & machine à espresso au fond
-  addCafeWall(cx, 0.55, cz + 2.8, 6.2, 1.1, 0.9, true, trimMat);
-  const espresso = new THREE.Mesh(
-    new THREE.BoxGeometry(0.9, 0.55, 0.5),
-    new THREE.MeshStandardMaterial({ color: 0xc0c8d0, metalness: 0.85, roughness: 0.2 }),
+  // Comptoir détaillé, étagère à bouteilles & machine à espresso au fond
+  addCafeWall(cx, 0.52, cz + 2.8, 6.2, 1.04, 0.9, true, trimMat);
+  const counterTop = new THREE.Mesh(
+    new THREE.BoxGeometry(6.4, 0.08, 1.05),
+    new THREE.MeshStandardMaterial({ color: 0x7c4a2d, roughness: 0.35, metalness: 0.1 }),
   );
-  espresso.position.set(cx - 1.2, 1.38, cz + 2.8);
-  cafeGroup.add(espresso);
+  counterTop.position.set(cx, 1.08, cz + 2.8);
+  const brassRail = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.03, 0.03, 6.0, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe6b84c, metalness: 0.88, roughness: 0.22 }),
+  );
+  brassRail.rotation.z = Math.PI / 2;
+  brassRail.position.set(cx, 0.22, cz + 2.25);
+  cafeGroup.add(counterTop, brassRail);
 
-  // 3 tables rondes + chaises 3D
-  const chairMat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.7 });
+  const espresso = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9, 0.5, 0.5),
+    new THREE.MeshStandardMaterial({ color: 0xd0d8e0, metalness: 0.85, roughness: 0.2 }),
+  );
+  espresso.position.set(cx - 1.5, 1.36, cz + 2.8);
+  const espressoGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.08, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0xff9933, emissive: 0xff6600, emissiveIntensity: 1.8 }),
+  );
+  espressoGlow.position.set(cx - 1.5, 1.48, cz + 2.54);
+  const pastryDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+    glassMat,
+  );
+  pastryDome.position.set(cx + 1.5, 1.12, cz + 2.75);
+  cafeGroup.add(espresso, espressoGlow, pastryDome);
+
+  // Étagère lumineuse avec bouteilles derrière Rico
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.08, 0.35), trimMat);
+  shelf.position.set(cx, 1.85, cz + hd - wt - 0.2);
+  cafeGroup.add(shelf);
+  const bottleColors = [0xff4466, 0x33dd88, 0xffaa22, 0x33ccff, 0xcc55ff, 0xff7722];
+  for (let i = 0; i < 10; i++) {
+    const col = bottleColors[i % bottleColors.length];
+    const bottle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.065, 0.28 + (i % 3) * 0.04, 10),
+      new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.45, roughness: 0.15, transparent: true, opacity: 0.88 }),
+    );
+    bottle.position.set(cx - 2.0 + i * 0.44, 2.04, cz + hd - wt - 0.2);
+    cafeGroup.add(bottle);
+  }
+
+  // 3 tables rondes avec bougies + chaises en bois 4 pieds
+  const chairMat = new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.68 });
+  const candleMat = new THREE.MeshStandardMaterial({ color: 0xfff0b3, emissive: 0xffaa33, emissiveIntensity: 1.6 });
   const tablePositions: [number, number][] = [
     [cx - 3.4, cz - 0.8],
     [cx + 3.4, cz - 0.8],
     [cx + 3.2, cz + 1.4],
   ];
   for (const [tx, tz] of tablePositions) {
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 16), trimMat);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.07, 18), trimMat);
     top.position.set(tx, 0.82, tz);
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.18, 0.82, 10), trimMat);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.18, 0.82, 10), trimMat);
     leg.position.set(tx, 0.41, tz);
-    cafeGroup.add(top, leg);
+    const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.12, 8), candleMat);
+    candle.position.set(tx, 0.91, tz);
+    cafeGroup.add(top, leg, candle);
   }
   for (const seat of CAFE_SEATS) {
     const chair = new THREE.Group();
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.08, 0.52), chairMat);
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.07, 0.5), chairMat);
     cushion.position.y = 0.48;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.08), chairMat);
-    back.position.set(0, 0.76, -0.22);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 0.46, 8), trimMat);
-    post.position.y = 0.23;
-    chair.add(cushion, back, post);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.46, 0.07), chairMat);
+    back.position.set(0, 0.74, -0.21);
+    for (const [lx, lz] of [[-0.2, -0.2], [0.2, -0.2], [-0.2, 0.2], [0.2, 0.2]] as const) {
+      const cLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.024, 0.48, 6), trimMat);
+      cLeg.position.set(lx, 0.24, lz);
+      chair.add(cLeg);
+    }
+    chair.add(cushion, back);
     chair.position.set(seat.x, 0, seat.z);
     chair.rotation.y = seat.yaw;
     cafeGroup.add(chair);
   }
 
-  // Éclairage chaleureux intérieur
-  const cafeLight = new THREE.PointLight(0xffb86c, 5.0, 18, 1.4);
+  // Suspensions lumineuses & éclairage chaleureux du plafond et de Rico
+  const lampShadeMat = new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xff9f40, emissiveIntensity: 1.5, roughness: 0.3 });
+  for (const [lx, lz] of [[cx - 2.2, cz - 0.5], [cx + 2.2, cz - 0.5], [cx, cz + 2.4]] as const) {
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.3, 6), trimMat);
+    cord.position.set(lx, ch - 0.65, lz);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.22, 12, 1, true), lampShadeMat);
+    shade.position.set(lx, ch - 1.3, lz);
+    cafeGroup.add(cord, shade);
+  }
+  const cafeLight = new THREE.PointLight(0xffc98a, 14.0, 22, 1.2);
   cafeLight.position.set(cx, 3.4, cz);
-  cafeGroup.add(cafeLight);
+  const barLight = new THREE.PointLight(0xffe0b2, 10.0, 14, 1.3);
+  barLight.position.set(cx, 3.1, cz + 2.4);
+  cafeGroup.add(cafeLight, barLight);
 
   // Porte battante 3D (pivot gauche)
   const cafeDoor = new THREE.Group();

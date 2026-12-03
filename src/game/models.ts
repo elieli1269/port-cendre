@@ -253,37 +253,51 @@ export async function loadModelKit(): Promise<ModelKit> {
 
   try {
     const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
-    civils.push(
-      prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
-        height: 1.78,
-        hideMeshes: ["Sword"],
-      }),
-    );
+    for (const variant of [
+      { height: 1.79, tint: null },
+      { height: 1.75, tint: 0xd9ecff },
+      { height: 1.82, tint: 0xffe4d0 },
+    ]) {
+      civils.push(
+        prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
+          height: variant.height,
+          hideMeshes: ["Sword"],
+          tint: variant.tint,
+        }),
+      );
+    }
   } catch (err) {
     console.warn("citizen.glb non chargé:", err);
   }
 
   try {
     const gangsterGltf = await gltf.loadAsync("./models/characters/gangster.glb");
-    civils.push(
-      prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
-        height: 1.8,
-        hideMeshes: [
-          "Sniper",
-          "SMG",
-          "RocketLauncher",
-          "Revolver",
-          "Revolver_Small",
-          "GrenadeLauncher",
-          "ShortCannon",
-          "Shotgun",
-          "Sniper_2",
-          "Shovel",
-          "Knife_2",
-          "Knife_1",
-        ],
-      }),
-    );
+    const hideList = [
+      "Sniper",
+      "SMG",
+      "RocketLauncher",
+      "Revolver",
+      "Revolver_Small",
+      "GrenadeLauncher",
+      "ShortCannon",
+      "Shotgun",
+      "Sniper_2",
+      "Shovel",
+      "Knife_2",
+      "Knife_1",
+    ];
+    for (const variant of [
+      { height: 1.81, tint: null },
+      { height: 1.84, tint: 0xf4d8c8 },
+    ]) {
+      civils.push(
+        prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
+          height: variant.height,
+          hideMeshes: hideList,
+          tint: variant.tint,
+        }),
+      );
+    }
   } catch (err) {
     console.warn("gangster.glb non chargé:", err);
   }
@@ -293,48 +307,6 @@ export async function loadModelKit(): Promise<ModelKit> {
     hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
   } catch (err) {
     console.warn("Soldier.glb non chargé:", err);
-  }
-
-  // Modèles humains texturés supplémentaires (characterMedium.fbx + textures survivants)
-  try {
-    const texLoader = new THREE.TextureLoader();
-    const [charBase, idleFbx, runFbx] = await Promise.all([
-      fbx.loadAsync("./models/characters/characterMedium.fbx"),
-      fbx.loadAsync("./models/characters/idle.fbx"),
-      fbx.loadAsync("./models/characters/run.fbx"),
-    ]);
-    const idleClip = idleFbx.animations[0] ?? null;
-    const runClip = runFbx.animations[0] ?? null;
-    for (const texFile of ["survivorMaleB.png", "survivorFemaleA.png"]) {
-      try {
-        const tex = await texLoader.loadAsync(`./models/characters/${texFile}`);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        const skinned = cloneSkinned(charBase) as THREE.Group;
-        skinned.traverse((obj) => {
-          const m = obj as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.material = new THREE.MeshStandardMaterial({
-            map: tex,
-            roughness: 0.72,
-            metalness: 0.04,
-            envMapIntensity: 0.85,
-          });
-          m.castShadow = true;
-          m.receiveShadow = true;
-        });
-        civils.push(
-          prepareGltfCharacter(
-            skinned,
-            [idleClip, runClip].filter((c): c is THREE.AnimationClip => c !== null),
-            { height: 1.78 },
-          ),
-        );
-      } catch (err) {
-        console.warn(`Texture ${texFile} non chargée:`, err);
-      }
-    }
-  } catch (err) {
-    console.warn("characterMedium.fbx non chargé:", err);
   }
 
   const actor: THREE.Object3D | null = civils[0]?.root ?? null;
@@ -347,7 +319,7 @@ export async function loadModelKit(): Promise<ModelKit> {
 function prepareGltfCharacter(
   scene: THREE.Group,
   animations: THREE.AnimationClip[],
-  opts: { height: number; hideMeshes?: string[] },
+  opts: { height: number; hideMeshes?: string[]; tint?: number | null },
 ): ActorTemplate {
   const root = cloneSkinned(scene);
 
@@ -357,13 +329,18 @@ function prepareGltfCharacter(
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const m of mats) {
-        const std = m as THREE.MeshStandardMaterial;
-        if (std && "roughness" in std) {
-          std.roughness = Math.max(0.45, Math.min(0.85, std.roughness || 0.72));
-          std.envMapIntensity = 0.85;
+      const clonedMats = mats.map((m) => {
+        const c = m.clone() as THREE.MeshStandardMaterial;
+        if (c && "roughness" in c) {
+          c.roughness = Math.max(0.45, Math.min(0.85, c.roughness || 0.72));
+          c.envMapIntensity = 0.9;
+          if (opts.tint && c.color && !mesh.name.toLowerCase().includes("skin") && !mesh.name.toLowerCase().includes("head")) {
+            c.color.multiply(new THREE.Color(opts.tint));
+          }
         }
-      }
+        return c;
+      });
+      mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
       if (opts.hideMeshes && opts.hideMeshes.some((m) => mesh.name.includes(m))) {
         mesh.visible = false;
       }
