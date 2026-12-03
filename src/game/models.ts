@@ -247,66 +247,86 @@ export async function loadModelKit(): Promise<ModelKit> {
     }),
   );
 
-  // 5. Personnages 3D détaillés non hostiles (piétons Vice City)
+  // 5. Vrais personnages humains réalistes (ReadyPlayerMe + Michelle + Soldier)
   const hostiles: ActorTemplate[] = [];
   const civils: ActorTemplate[] = [];
-
-  try {
-    const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
-    for (const variant of [
-      { height: 1.79, tint: null },
-      { height: 1.75, tint: 0xd9ecff },
-      { height: 1.82, tint: 0xffe4d0 },
-    ]) {
-      civils.push(
-        prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
-          height: variant.height,
-          hideMeshes: ["Sword"],
-          tint: variant.tint,
-        }),
-      );
-    }
-  } catch (err) {
-    console.warn("citizen.glb non chargé:", err);
-  }
-
-  try {
-    const gangsterGltf = await gltf.loadAsync("./models/characters/gangster.glb");
-    const hideList = [
-      "Sniper",
-      "SMG",
-      "RocketLauncher",
-      "Revolver",
-      "Revolver_Small",
-      "GrenadeLauncher",
-      "ShortCannon",
-      "Shotgun",
-      "Sniper_2",
-      "Shovel",
-      "Knife_2",
-      "Knife_1",
-    ];
-    for (const variant of [
-      { height: 1.81, tint: null },
-      { height: 1.84, tint: 0xf4d8c8 },
-    ]) {
-      civils.push(
-        prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
-          height: variant.height,
-          hideMeshes: hideList,
-          tint: variant.tint,
-        }),
-      );
-    }
-  } catch (err) {
-    console.warn("gangster.glb non chargé:", err);
-  }
+  let soldierClips: THREE.AnimationClip[] = [];
 
   try {
     const soldierGltf = await gltf.loadAsync("./models/characters/Soldier.glb");
+    soldierClips = soldierGltf.animations;
     hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
   } catch (err) {
     console.warn("Soldier.glb non chargé:", err);
+  }
+
+  // Extraction des animations de rotation Mixamo (Idle, Walk, Run) réutilisables sur tout squelette humain
+  const retargetMixamoClips = (clips: THREE.AnimationClip[], stripMixamoPrefix: boolean): THREE.AnimationClip[] => {
+    const out: THREE.AnimationClip[] = [];
+    for (const clip of clips) {
+      const lower = clip.name.toLowerCase();
+      if (!lower.includes("idle") && !lower.includes("walk") && !lower.includes("run")) continue;
+      const tracks: THREE.KeyframeTrack[] = [];
+      for (const tr of clip.tracks) {
+        if (!tr.name.endsWith(".quaternion")) continue;
+        const cloned = tr.clone();
+        if (stripMixamoPrefix) {
+          cloned.name = cloned.name.replace("mixamorig:", "");
+        }
+        tracks.push(cloned);
+      }
+      if (tracks.length > 0) {
+        out.push(new THREE.AnimationClip(clip.name, clip.duration, tracks));
+      }
+    }
+    return out;
+  };
+
+  try {
+    const rpmGltf = await gltf.loadAsync("./models/characters/readyplayer.me.glb");
+    const rpmClips = retargetMixamoClips(soldierClips, true);
+    for (const variant of [
+      { height: 1.8, tint: null },
+      { height: 1.82, tint: 0x2b303a },
+      { height: 1.78, tint: 0x38bdf8 },
+    ]) {
+      civils.push(
+        prepareGltfCharacter(rpmGltf.scene, rpmClips, {
+          height: variant.height,
+          tint: variant.tint,
+        }),
+      );
+    }
+  } catch (err) {
+    console.warn("readyplayer.me.glb non chargé:", err);
+  }
+
+  try {
+    const michelleGltf = await gltf.loadAsync("./models/characters/Michelle.glb");
+    const michelleClips = retargetMixamoClips(soldierClips, false);
+    for (const variant of [
+      { height: 1.73, tint: null },
+      { height: 1.75, tint: 0xff8fb1 },
+    ]) {
+      civils.push(
+        prepareGltfCharacter(michelleGltf.scene, michelleClips, {
+          height: variant.height,
+          tint: variant.tint,
+        }),
+      );
+    }
+  } catch (err) {
+    console.warn("Michelle.glb non chargé:", err);
+  }
+
+  // Fallback si les modèles réalistes ne sont pas disponibles
+  if (civils.length === 0) {
+    try {
+      const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
+      civils.push(prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, { height: 1.79, hideMeshes: ["Sword"] }));
+    } catch (err) {
+      console.warn("citizen.glb non chargé:", err);
+    }
   }
 
   const actor: THREE.Object3D | null = civils[0]?.root ?? null;
@@ -334,7 +354,16 @@ function prepareGltfCharacter(
         if (c && "roughness" in c) {
           c.roughness = Math.max(0.45, Math.min(0.85, c.roughness || 0.72));
           c.envMapIntensity = 0.9;
-          if (opts.tint && c.color && !mesh.name.toLowerCase().includes("skin") && !mesh.name.toLowerCase().includes("head")) {
+          if (
+            opts.tint &&
+            c.color &&
+            !mesh.name.toLowerCase().includes("skin") &&
+            !mesh.name.toLowerCase().includes("head") &&
+            !mesh.name.toLowerCase().includes("eye") &&
+            !mesh.name.toLowerCase().includes("teeth") &&
+            !mesh.name.toLowerCase().includes("beard") &&
+            !mesh.name.toLowerCase().includes("body")
+          ) {
             c.color.multiply(new THREE.Color(opts.tint));
           }
         }
