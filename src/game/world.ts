@@ -843,7 +843,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     maxZ: CAFE.doorZ + 0.22,
   };
   colliders.push(cafeDoorCollider);
-
+  cafeGroup.userData.cull = { x: CAFE.x, z: CAFE.z, radius: 10, maxDist: 75 };
   scene.add(cafeGroup);
 
   // --- COMMISSARIAT DE POLICE (VICE PD - entrable avec porte ouvrante) ---
@@ -935,6 +935,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     maxZ: POLICE_STATION.doorZ + 0.22,
   };
   colliders.push(policeDoorCollider);
+  pdGroup.userData.cull = { x: POLICE_STATION.x, z: POLICE_STATION.z, radius: 11, maxDist: 75 };
   scene.add(pdGroup);
 
   // --- VILLA INTERACTIVE : Salon avec Canapé, TV 3D, Télécommande & Piscine réaliste ---
@@ -1050,6 +1051,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const tvLight = new THREE.PointLight(0xfff1dc, 8.0, 15, 1.3);
   tvLight.position.set(HOUSE.x, 2.8, HOUSE.z - 1.0);
   villaGroup.add(tvStand, tvFrame, tvScreenMesh, tvLight);
+  villaGroup.userData.cull = { x: HOUSE.x - 4, z: HOUSE.z, radius: 16, maxDist: 42 };
 
   scene.add(villaGroup);
 

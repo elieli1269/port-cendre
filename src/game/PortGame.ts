@@ -135,6 +135,11 @@ export class PortGame {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly viewCamera: THREE.PerspectiveCamera;
   private readonly euler = new THREE.Euler(0, 0, 0, "YXZ");
+  private readonly frustum = new THREE.Frustum();
+  private readonly projScreenMatrix = new THREE.Matrix4();
+  private readonly cullSphere = new THREE.Sphere();
+  private tvDrawAcc = 0;
+  private waterFrame = 0;
   private readonly colliders: Box3[];
   private readonly los: Box3[];
   private readonly nav: NavNode[];
@@ -309,9 +314,9 @@ export class PortGame {
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x28162e, 1);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
 
-    this.camera = new THREE.PerspectiveCamera(78, 1, 0.08, 220);
+    this.camera = new THREE.PerspectiveCamera(78, 1, 0.08, 165);
     this.viewCamera = new THREE.PerspectiveCamera(70, 1, 0.05, 8);
     this.viewScene.add(this.viewCamera);
     const viewKey = new THREE.DirectionalLight(0xfff2df, 2.4);
@@ -2102,31 +2107,46 @@ export class PortGame {
     }
 
     if (this.remotePressT > 0) this.remotePressT = Math.max(0, this.remotePressT - dt);
-    if (this.tvChannel === 2 || this.tvChannel === 3) {
-      this.drawTvCanvas(this.tvChannel);
-    }
-    if (this.tvChannel === 1) {
-      this.tvVideo.muted = this.audio.muted;
+    const distHouse = Math.hypot(this.x - HOUSE.x, this.z - HOUSE.z);
+    if (distHouse < 26) {
+      if (this.tvChannel === 2 || this.tvChannel === 3) {
+        this.tvDrawAcc += dt;
+        if (this.tvDrawAcc >= 0.1) {
+          this.tvDrawAcc = 0;
+          this.drawTvCanvas(this.tvChannel);
+        }
+      }
+      if (this.tvChannel === 1) {
+        this.tvVideo.muted = this.audio.muted;
+        if (this.tvVideo.paused) void this.tvVideo.play().catch(() => {});
+      }
+    } else if (this.tvChannel === 1 && !this.tvVideo.paused) {
+      this.tvVideo.pause();
     }
 
-    // Eau réaliste animée (océan & piscine)
+    // Eau réaliste optimisée (vagues GPU/UV sans recalcul coûteux des normales chaque frame)
+    this.waterFrame = (this.waterFrame + 1) & 1;
     for (const water of this.waterMeshes) {
+      const amp = (water.userData.waterAmp as number) ?? 0.08;
+      const isPool = amp < 0.1;
+      if (isPool && distHouse > 44) continue;
+      if (!isPool && this.z > 25) continue;
       const mat = water.material as THREE.MeshStandardMaterial;
       if (mat.map) {
         mat.map.offset.x = (this.clock * 0.03) % 1;
         mat.map.offset.y = (this.clock * 0.02) % 1;
       }
-      const pos = water.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
-      if (pos) {
-        const amp = (water.userData.waterAmp as number) ?? 0.08;
-        for (let i = 0; i < pos.count; i++) {
-          const vx = pos.getX(i);
-          const vy = pos.getY(i);
-          const wave = Math.sin(vx * 0.28 + this.clock * 2.1) * amp + Math.cos(vy * 0.35 + this.clock * 1.7) * (amp * 0.7);
-          pos.setZ(i, wave);
+      if (this.waterFrame === 0) {
+        const pos = water.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+        if (pos) {
+          for (let i = 0; i < pos.count; i++) {
+            const vx = pos.getX(i);
+            const vy = pos.getY(i);
+            const wave = Math.sin(vx * 0.28 + this.clock * 2.1) * amp + Math.cos(vy * 0.35 + this.clock * 1.7) * (amp * 0.7);
+            pos.setZ(i, wave);
+          }
+          pos.needsUpdate = true;
         }
-        pos.needsUpdate = true;
-        water.geometry.computeVertexNormals();
       }
     }
 
@@ -2166,15 +2186,18 @@ export class PortGame {
       const walking = npc.state === "patrol" || npc.state === "toCar" || npc.state === "toCafe";
       const moving = running || walking;
       if (npc.mixer) {
-        const gait = running && npc.run ? "run" : walking && npc.walk ? "walk" : "idle";
-        if (npc.gait !== gait) {
-          const prev = npc.gait === "run" ? npc.run : npc.gait === "walk" ? npc.walk : npc.idle;
-          const next = gait === "run" ? npc.run : gait === "walk" ? npc.walk : npc.idle;
-          prev?.fadeOut(0.14);
-          next?.reset().fadeIn(0.14).play();
-          npc.gait = gait;
+        const npcDist = Math.hypot(npc.x - this.x, npc.z - this.z);
+        if (npcDist < 58 && npc.group.visible) {
+          const gait = running && npc.run ? "run" : walking && npc.walk ? "walk" : "idle";
+          if (npc.gait !== gait) {
+            const prev = npc.gait === "run" ? npc.run : npc.gait === "walk" ? npc.walk : npc.idle;
+            const next = gait === "run" ? npc.run : gait === "walk" ? npc.walk : npc.idle;
+            prev?.fadeOut(0.14);
+            next?.reset().fadeIn(0.14).play();
+            npc.gait = gait;
+          }
+          npc.mixer.update(dt);
         }
-        npc.mixer.update(dt);
       } else {
         const swing = Math.sin(npc.phase) * (moving ? 0.75 : 0.12);
         npc.legs[0].rotation.x = swing;
@@ -3082,10 +3105,56 @@ export class PortGame {
     this.muzzleLight.position.set(gun.position.x + flash.position.x, gun.position.y + flash.position.y, gun.position.z + flash.position.z);
     this.muzzleLight.intensity = this.muzzle > 0 && this.mode === "play" ? 3.5 : 0;
 
+    // Culling par champ de vision (Frustum) + distance : on n'affiche que ce que le joueur voit vraiment
+    this.camera.updateMatrixWorld();
+    this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
+
+    for (const obj of this.scene.children) {
+      const c = obj.userData.cull as { x: number; z: number; radius: number; maxDist: number } | undefined;
+      if (!c) continue;
+      const d = Math.hypot(c.x - this.x, c.z - this.z);
+      if (d > c.maxDist) {
+        obj.visible = false;
+      } else if (d < c.radius + 7) {
+        obj.visible = true;
+      } else {
+        this.cullSphere.center.set(c.x, 4, c.z);
+        this.cullSphere.radius = c.radius;
+        obj.visible = this.frustum.intersectsSphere(this.cullSphere);
+      }
+    }
+
+    for (const bCar of this.botCars) {
+      const d = Math.hypot(bCar.x - this.x, bCar.z - this.z);
+      if (d > 95) bCar.mesh.visible = false;
+      else if (d < 10) bCar.mesh.visible = true;
+      else {
+        this.cullSphere.center.set(bCar.x, 1, bCar.z);
+        this.cullSphere.radius = 3.2;
+        bCar.mesh.visible = this.frustum.intersectsSphere(this.cullSphere);
+      }
+    }
+
     for (const npc of this.npcs) {
-      if (npc.state === "dead" || npc.kind !== "hostile") continue;
-      npc.group.updateMatrixWorld();
-      npc.bar.lookAt(this.camera.position);
+      if (npc.state === "drive") {
+        npc.group.visible = false;
+        continue;
+      }
+      const d = Math.hypot(npc.x - this.x, npc.z - this.z);
+      if (d > 75) {
+        npc.group.visible = false;
+      } else if (d < 8) {
+        npc.group.visible = true;
+      } else {
+        this.cullSphere.center.set(npc.x, 1, npc.z);
+        this.cullSphere.radius = 1.4;
+        npc.group.visible = this.frustum.intersectsSphere(this.cullSphere);
+      }
+      if (npc.state !== "dead" && npc.kind === "hostile" && npc.group.visible) {
+        npc.group.updateMatrixWorld();
+        npc.bar.lookAt(this.camera.position);
+      }
     }
 
     this.renderer.clear();

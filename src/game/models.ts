@@ -463,6 +463,14 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     const scaledBox = new THREE.Box3().setFromObject(building);
     const center = scaledBox.getCenter(new THREE.Vector3());
     building.position.set(block.x - center.x, -scaledBox.min.y, block.z - center.z);
+    building.userData.cull = {
+      x: block.x,
+      z: block.z,
+      radius: Math.max(block.hw, block.hd, block.h * 0.5) + 4,
+      maxDist: 140,
+    };
+    building.matrixAutoUpdate = false;
+    building.updateMatrix();
     scene.add(building);
   });
 
@@ -497,6 +505,9 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
       palm.scale.setScalar(s);
       palm.position.set(x, 0, z);
       palm.rotation.y = (idx * 1.3) % (Math.PI * 2);
+      palm.userData.cull = { x, z, radius: 4, maxDist: 80 };
+      palm.matrixAutoUpdate = false;
+      palm.updateMatrix();
       scene.add(palm);
     });
   }
@@ -516,6 +527,9 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     enhanceCarMaterials(model);
     model.position.set(item.x, 0, item.z);
     model.rotation.y = item.yaw;
+    model.userData.cull = { x: item.x, z: item.z, radius: 3.5, maxDist: 80 };
+    model.matrixAutoUpdate = false;
+    model.updateMatrix();
     scene.add(model);
   });
 
@@ -529,6 +543,10 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     const scaledBox = new THREE.Box3().setFromObject(villa);
     const center = scaledBox.getCenter(new THREE.Vector3());
     villa.position.set(HOUSE.x - center.x, -scaledBox.min.y, HOUSE.z - center.z);
+    // Culling strict : la maison (193 meshes) n'est affichée que lorsqu'on est à proximité et dans le champ de vision
+    villa.userData.cull = { x: HOUSE.x, z: HOUSE.z, radius: 13, maxDist: 52 };
+    villa.matrixAutoUpdate = false;
+    villa.updateMatrix();
     scene.add(villa);
   }
 
