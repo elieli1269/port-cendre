@@ -242,24 +242,14 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   // GTA 6 / Vice City Sunset Sky & Atmosphere
   scene.background = new THREE.Color(0x28162e);
-  scene.fog = new THREE.FogExp2(0x28162e, 0.008);
+  scene.fog = new THREE.FogExp2(0x28162e, 0.0115);
 
-  const hemi = new THREE.HemisphereLight(0xffb896, 0x1a2e46, 1.4);
+  const hemi = new THREE.HemisphereLight(0xffcfb3, 0x263b54, 1.85);
   scene.add(hemi);
 
-  // Golden hour tropical sun
-  const sun = new THREE.DirectionalLight(0xff9955, 2.8);
+  // Golden hour tropical sun (sans shadowMap coûteux)
+  const sun = new THREE.DirectionalLight(0xffaa66, 2.4);
   sun.position.set(-60, 38, -60);
-  sun.castShadow = true;
-  sun.shadow.mapSize.width = 1024;
-  sun.shadow.mapSize.height = 1024;
-  sun.shadow.camera.near = 5;
-  sun.shadow.camera.far = 180;
-  const d = 80;
-  sun.shadow.camera.left = -d;
-  sun.shadow.camera.right = d;
-  sun.shadow.camera.top = d;
-  sun.shadow.camera.bottom = -d;
   scene.add(sun);
 
   // Sunset Sun visual orb in the horizon
@@ -321,7 +311,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     transparent: true,
     opacity: 0.88,
   });
-  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(280, 160, 36, 24), oceanMat);
+  const ocean = new THREE.Mesh(new THREE.PlaneGeometry(280, 160), oceanMat);
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.set(0, -0.35, -160);
   ocean.userData.waterAmp = 0.22;
@@ -813,9 +803,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     shade.position.set(lx, ch - 1.3, lz);
     cafeGroup.add(cord, shade);
   }
-  const cafeLight = new THREE.PointLight(0xffc98a, 15.0, 22, 1.2);
-  cafeLight.position.set(cx, 3.3, cz + 1.2);
-  scene.add(cafeLight);
 
   // Porte battante 3D (pivot gauche)
   const cafeDoor = new THREE.Group();
@@ -910,9 +897,6 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
 
   // Bureau d'accueil pour porter plainte
   addPdWall(px, 0.55, pz + 2.4, 5.4, 1.1, 0.9, true, pdBlueMat);
-  const pdLight = new THREE.PointLight(0x93c5fd, 4.5, 18, 1.4);
-  pdLight.position.set(px, 3.6, pz);
-  scene.add(pdLight);
 
   // Porte battante du Commissariat
   const policeDoor = new THREE.Group();
@@ -981,16 +965,12 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     transparent: true,
     opacity: 0.78,
   });
-  const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 5.6, 20, 14), poolWaterMat);
+  const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(8.6, 5.6), poolWaterMat);
   poolWater.rotation.x = -Math.PI / 2;
   poolWater.position.set(HOUSE.poolX, 0.19, HOUSE.poolZ);
   poolWater.userData.waterAmp = 0.045;
   villaGroup.add(poolWater);
   waterMeshes.push(poolWater);
-
-  const villaLight = new THREE.PointLight(0xfff1dc, 10.0, 20, 1.3);
-  villaLight.position.set(HOUSE.x - 2, 2.8, HOUSE.z);
-  scene.add(villaLight);
 
   // Canapé 3 places face à la TV
   const sofa = new THREE.Group();
@@ -1047,7 +1027,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   tvScreenMesh.position.set(HOUSE.tvX, 1.38, HOUSE.tvZ - 0.045);
   tvScreenMesh.rotation.y = Math.PI;
   villaGroup.add(tvStand, tvFrame, tvScreenMesh);
-  villaGroup.userData.cull = { x: HOUSE.x - 4, z: HOUSE.z, radius: 16, maxDist: 42 };
+  villaGroup.userData.cull = { x: HOUSE.x - 4, z: HOUSE.z, radius: 16, maxDist: 34 };
 
   scene.add(villaGroup);
 

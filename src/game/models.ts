@@ -286,18 +286,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   try {
     const rpmGltf = await gltf.loadAsync("./models/characters/readyplayer.me.glb");
     const rpmClips = retargetMixamoClips(soldierClips, true);
-    for (const variant of [
-      { height: 1.8, tint: null },
-      { height: 1.82, tint: 0x2b303a },
-      { height: 1.78, tint: 0x38bdf8 },
-    ]) {
-      civils.push(
-        prepareGltfCharacter(rpmGltf.scene, rpmClips, {
-          height: variant.height,
-          tint: variant.tint,
-        }),
-      );
-    }
+    civils.push(prepareGltfCharacter(rpmGltf.scene, rpmClips, { height: 1.8 }));
   } catch (err) {
     console.warn("readyplayer.me.glb non chargé:", err);
   }
@@ -305,17 +294,7 @@ export async function loadModelKit(): Promise<ModelKit> {
   try {
     const michelleGltf = await gltf.loadAsync("./models/characters/Michelle.glb");
     const michelleClips = retargetMixamoClips(soldierClips, false);
-    for (const variant of [
-      { height: 1.73, tint: null },
-      { height: 1.75, tint: 0xff8fb1 },
-    ]) {
-      civils.push(
-        prepareGltfCharacter(michelleGltf.scene, michelleClips, {
-          height: variant.height,
-          tint: variant.tint,
-        }),
-      );
-    }
+    civils.push(prepareGltfCharacter(michelleGltf.scene, michelleClips, { height: 1.74 }));
   } catch (err) {
     console.warn("Michelle.glb non chargé:", err);
   }
@@ -467,7 +446,7 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
       x: block.x,
       z: block.z,
       radius: Math.max(block.hw, block.hd, block.h * 0.5) + 4,
-      maxDist: 140,
+      maxDist: 105,
     };
     building.matrixAutoUpdate = false;
     building.updateMatrix();
@@ -505,7 +484,7 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
       palm.scale.setScalar(s);
       palm.position.set(x, 0, z);
       palm.rotation.y = (idx * 1.3) % (Math.PI * 2);
-      palm.userData.cull = { x, z, radius: 4, maxDist: 80 };
+      palm.userData.cull = { x, z, radius: 4, maxDist: 60 };
       palm.matrixAutoUpdate = false;
       palm.updateMatrix();
       scene.add(palm);
@@ -543,8 +522,8 @@ export function applyCityModels(scene: THREE.Scene, kit: ModelKit) {
     const scaledBox = new THREE.Box3().setFromObject(villa);
     const center = scaledBox.getCenter(new THREE.Vector3());
     villa.position.set(HOUSE.x - center.x, -scaledBox.min.y, HOUSE.z - center.z);
-    // Culling strict : la maison (193 meshes) n'est affichée que lorsqu'on est à proximité et dans le champ de vision
-    villa.userData.cull = { x: HOUSE.x, z: HOUSE.z, radius: 13, maxDist: 52 };
+    // Culling strict : la maison (193 meshes) n'est affichée que lorsqu'on est tout près et dans le champ de vision
+    villa.userData.cull = { x: HOUSE.x, z: HOUSE.z, radius: 13, maxDist: 38 };
     villa.matrixAutoUpdate = false;
     villa.updateMatrix();
     scene.add(villa);

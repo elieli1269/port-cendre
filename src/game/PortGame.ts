@@ -308,15 +308,15 @@ export class PortGame {
       this.best = 0;
     }
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.autoClear = false;
     this.renderer.setClearColor(0x28162e, 1);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    this.renderer.setPixelRatio(1);
 
-    this.camera = new THREE.PerspectiveCamera(78, 1, 0.08, 165);
+    this.camera = new THREE.PerspectiveCamera(76, 1, 0.1, 120);
     this.viewCamera = new THREE.PerspectiveCamera(70, 1, 0.05, 8);
     this.viewScene.add(this.viewCamera);
     const viewKey = new THREE.DirectionalLight(0xfff2df, 2.4);
@@ -457,8 +457,6 @@ export class PortGame {
             });
           }
         }
-        // Précompilation de tous les shaders WebGL pour éviter tout gel/freeze en tournant la caméra
-        this.renderer.compile(this.scene, this.camera);
       })
       .catch((err) => console.warn("modèles 3D", err));
 
@@ -1091,11 +1089,13 @@ export class PortGame {
       this.carWheels.push(obj as THREE.Mesh);
     });
 
-    // Projecteur de phares avant (1 SpotLight optimisé pour éviter la surcharge shader)
-    const headL = new THREE.SpotLight(0xfff5e0, 28, 45, Math.PI / 3.4, 0.45, 1.2);
-    headL.position.set(0, 0.72, -2.1);
-    headL.target.position.set(0, 0.2, -25);
-    this.car.add(headL, headL.target);
+    // Phares avant & feux arrière émissifs (sans SpotLight/PointLight coûteux)
+    const headMat = new THREE.MeshBasicMaterial({ color: 0xfff5e0 });
+    const headL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.06), headMat);
+    headL.position.set(-0.65, 0.68, -2.12);
+    const headR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.1, 0.06), headMat);
+    headR.position.set(0.65, 0.68, -2.12);
+    this.car.add(headL, headR);
 
     // Feux arrière rouges néon (émissifs sans PointLight)
     const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2211 });
@@ -2124,29 +2124,16 @@ export class PortGame {
       this.tvVideo.pause();
     }
 
-    // Eau réaliste optimisée (vagues GPU/UV sans recalcul coûteux des normales chaque frame)
-    this.waterFrame = (this.waterFrame + 1) & 1;
+    // Eau réaliste ultra-légère (défilement UV GPU sans recalcul CPU des sommets)
     for (const water of this.waterMeshes) {
       const amp = (water.userData.waterAmp as number) ?? 0.08;
       const isPool = amp < 0.1;
-      if (isPool && distHouse > 44) continue;
+      if (isPool && distHouse > 36) continue;
       if (!isPool && this.z > 25) continue;
       const mat = water.material as THREE.MeshStandardMaterial;
       if (mat.map) {
         mat.map.offset.x = (this.clock * 0.03) % 1;
         mat.map.offset.y = (this.clock * 0.02) % 1;
-      }
-      if (this.waterFrame === 0) {
-        const pos = water.geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
-        if (pos) {
-          for (let i = 0; i < pos.count; i++) {
-            const vx = pos.getX(i);
-            const vy = pos.getY(i);
-            const wave = Math.sin(vx * 0.28 + this.clock * 2.1) * amp + Math.cos(vy * 0.35 + this.clock * 1.7) * (amp * 0.7);
-            pos.setZ(i, wave);
-          }
-          pos.needsUpdate = true;
-        }
       }
     }
 
@@ -2187,7 +2174,7 @@ export class PortGame {
       const moving = running || walking;
       if (npc.mixer) {
         const npcDist = Math.hypot(npc.x - this.x, npc.z - this.z);
-        if (npcDist < 58 && npc.group.visible) {
+        if (npcDist < 36 && npc.group.visible) {
           const gait = running && npc.run ? "run" : walking && npc.walk ? "walk" : "idle";
           if (npc.gait !== gait) {
             const prev = npc.gait === "run" ? npc.run : npc.gait === "walk" ? npc.walk : npc.idle;
@@ -3127,7 +3114,7 @@ export class PortGame {
 
     for (const bCar of this.botCars) {
       const d = Math.hypot(bCar.x - this.x, bCar.z - this.z);
-      if (d > 95) bCar.mesh.visible = false;
+      if (d > 65) bCar.mesh.visible = false;
       else if (d < 10) bCar.mesh.visible = true;
       else {
         this.cullSphere.center.set(bCar.x, 1, bCar.z);
@@ -3142,7 +3129,7 @@ export class PortGame {
         continue;
       }
       const d = Math.hypot(npc.x - this.x, npc.z - this.z);
-      if (d > 75) {
+      if (d > 52) {
         npc.group.visible = false;
       } else if (d < 8) {
         npc.group.visible = true;
