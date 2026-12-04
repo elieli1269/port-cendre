@@ -457,6 +457,8 @@ export class PortGame {
             });
           }
         }
+        // Précompilation de tous les shaders WebGL pour éviter tout gel/freeze en tournant la caméra
+        this.renderer.compile(this.scene, this.camera);
       })
       .catch((err) => console.warn("modèles 3D", err));
 
@@ -1089,20 +1091,18 @@ export class PortGame {
       this.carWheels.push(obj as THREE.Mesh);
     });
 
-    // Projecteurs de phares avant
-    const headL = new THREE.SpotLight(0xfff5e0, 24, 45, Math.PI / 4.2, 0.4, 1.2);
-    headL.position.set(-0.65, 0.7, -2.1);
-    headL.target.position.set(-0.65, 0.2, -25);
-    const headR = new THREE.SpotLight(0xfff5e0, 24, 45, Math.PI / 4.2, 0.4, 1.2);
-    headR.position.set(0.65, 0.7, -2.1);
-    headR.target.position.set(0.65, 0.2, -25);
-    this.car.add(headL, headL.target, headR, headR.target);
+    // Projecteur de phares avant (1 SpotLight optimisé pour éviter la surcharge shader)
+    const headL = new THREE.SpotLight(0xfff5e0, 28, 45, Math.PI / 3.4, 0.45, 1.2);
+    headL.position.set(0, 0.72, -2.1);
+    headL.target.position.set(0, 0.2, -25);
+    this.car.add(headL, headL.target);
 
-    // Feux arrière rouges néon
-    const tailL = new THREE.PointLight(0xff1808, 3, 8, 2);
-    tailL.position.set(-0.65, 0.7, 2.1);
-    const tailR = new THREE.PointLight(0xff1808, 3, 8, 2);
-    tailR.position.set(0.65, 0.7, 2.1);
+    // Feux arrière rouges néon (émissifs sans PointLight)
+    const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2211 });
+    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.06), tailMat);
+    tailL.position.set(-0.65, 0.7, 2.12);
+    const tailR = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, 0.06), tailMat);
+    tailR.position.set(0.65, 0.7, 2.12);
     this.car.add(tailL, tailR);
     this.car.add(this.carDriver);
 
@@ -1215,10 +1215,10 @@ export class PortGame {
     group.add(propGroup);
     this.propellerMesh = propGroup;
 
-    // Feux d'ailes
-    const redLight = new THREE.PointLight(0xff0044, 2, 8, 2);
+    // Feux d'ailes (émissifs sans PointLight)
+    const redLight = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff0044 }));
     redLight.position.set(-3.75, 1.15, 0.2);
-    const greenLight = new THREE.PointLight(0x00ff66, 2, 8, 2);
+    const greenLight = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshBasicMaterial({ color: 0x00ff66 }));
     greenLight.position.set(3.75, 1.15, 0.2);
     group.add(redLight, greenLight);
 
@@ -1257,9 +1257,9 @@ export class PortGame {
       this.propellerMesh = disc;
     }
 
-    const leftWing = new THREE.PointLight(0xff0033, 2, 10, 2);
+    const leftWing = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff0033 }));
     leftWing.position.set(-3.8, 1.0, 0);
-    const rightWing = new THREE.PointLight(0x00ff55, 2, 10, 2);
+    const rightWing = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshBasicMaterial({ color: 0x00ff55 }));
     rightWing.position.set(3.8, 1.0, 0);
     this.plane.add(leftWing, rightWing);
 
@@ -1841,7 +1841,7 @@ export class PortGame {
     }
     if (this.mode === "play") this.simPlay(dt);
     this.hudAcc += dt;
-    if (this.emitSoon || this.hudAcc >= 0.08) {
+    if (this.emitSoon || this.hudAcc >= 0.12) {
       this.hudAcc = 0;
       this.emitSoon = false;
       this.pushHud();

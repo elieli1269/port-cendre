@@ -251,8 +251,8 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   const sun = new THREE.DirectionalLight(0xff9955, 2.8);
   sun.position.set(-60, 38, -60);
   sun.castShadow = true;
-  sun.shadow.mapSize.width = 2048;
-  sun.shadow.mapSize.height = 2048;
+  sun.shadow.mapSize.width = 1024;
+  sun.shadow.mapSize.height = 1024;
   sun.shadow.camera.near = 5;
   sun.shadow.camera.far = 180;
   const d = 80;
@@ -813,11 +813,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
     shade.position.set(lx, ch - 1.3, lz);
     cafeGroup.add(cord, shade);
   }
-  const cafeLight = new THREE.PointLight(0xffc98a, 14.0, 22, 1.2);
-  cafeLight.position.set(cx, 3.4, cz);
-  const barLight = new THREE.PointLight(0xffe0b2, 10.0, 14, 1.3);
-  barLight.position.set(cx, 3.1, cz + 2.4);
-  cafeGroup.add(cafeLight, barLight);
+  const cafeLight = new THREE.PointLight(0xffc98a, 15.0, 22, 1.2);
+  cafeLight.position.set(cx, 3.3, cz + 1.2);
+  scene.add(cafeLight);
 
   // Porte battante 3D (pivot gauche)
   const cafeDoor = new THREE.Group();
@@ -914,7 +912,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   addPdWall(px, 0.55, pz + 2.4, 5.4, 1.1, 0.9, true, pdBlueMat);
   const pdLight = new THREE.PointLight(0x93c5fd, 4.5, 18, 1.4);
   pdLight.position.set(px, 3.6, pz);
-  pdGroup.add(pdLight);
+  scene.add(pdLight);
 
   // Porte battante du Commissariat
   const policeDoor = new THREE.Group();
@@ -990,9 +988,9 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   villaGroup.add(poolWater);
   waterMeshes.push(poolWater);
 
-  const poolGlow = new THREE.PointLight(0x38bdf8, 6.0, 14, 1.4);
-  poolGlow.position.set(HOUSE.poolX, 1.4, HOUSE.poolZ);
-  villaGroup.add(poolGlow);
+  const villaLight = new THREE.PointLight(0xfff1dc, 10.0, 20, 1.3);
+  villaLight.position.set(HOUSE.x - 2, 2.8, HOUSE.z);
+  scene.add(villaLight);
 
   // Canapé 3 places face à la TV
   const sofa = new THREE.Group();
@@ -1048,9 +1046,7 @@ export function buildCity(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Ci
   );
   tvScreenMesh.position.set(HOUSE.tvX, 1.38, HOUSE.tvZ - 0.045);
   tvScreenMesh.rotation.y = Math.PI;
-  const tvLight = new THREE.PointLight(0xfff1dc, 8.0, 15, 1.3);
-  tvLight.position.set(HOUSE.x, 2.8, HOUSE.z - 1.0);
-  villaGroup.add(tvStand, tvFrame, tvScreenMesh, tvLight);
+  villaGroup.add(tvStand, tvFrame, tvScreenMesh);
   villaGroup.userData.cull = { x: HOUSE.x - 4, z: HOUSE.z, radius: 16, maxDist: 42 };
 
   scene.add(villaGroup);
