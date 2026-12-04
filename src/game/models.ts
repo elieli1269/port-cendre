@@ -248,65 +248,52 @@ export async function loadModelKit(): Promise<ModelKit> {
     }),
   );
 
-  // 5. Vrais personnages humains réalistes (ReadyPlayerMe + Michelle + Soldier)
+  // 5. Personnages 3D avec leurs animations natives (zéro déformation)
   const hostiles: ActorTemplate[] = [];
   const civils: ActorTemplate[] = [];
-  let soldierClips: THREE.AnimationClip[] = [];
 
   try {
     const soldierGltf = await gltf.loadAsync("./models/characters/Soldier.glb");
-    soldierClips = soldierGltf.animations;
     hostiles.push(prepareGltfCharacter(soldierGltf.scene, soldierGltf.animations, { height: 1.84 }));
   } catch (err) {
     console.warn("Soldier.glb non chargé:", err);
   }
 
-  // Extraction des animations de rotation Mixamo (Idle, Walk, Run) réutilisables sur tout squelette humain
-  const retargetMixamoClips = (clips: THREE.AnimationClip[], stripMixamoPrefix: boolean): THREE.AnimationClip[] => {
-    const out: THREE.AnimationClip[] = [];
-    for (const clip of clips) {
-      const lower = clip.name.toLowerCase();
-      if (!lower.includes("idle") && !lower.includes("walk") && !lower.includes("run")) continue;
-      const tracks: THREE.KeyframeTrack[] = [];
-      for (const tr of clip.tracks) {
-        if (!tr.name.endsWith(".quaternion")) continue;
-        const cloned = tr.clone();
-        if (stripMixamoPrefix) {
-          cloned.name = cloned.name.replace("mixamorig:", "");
-        }
-        tracks.push(cloned);
-      }
-      if (tracks.length > 0) {
-        out.push(new THREE.AnimationClip(clip.name, clip.duration, tracks));
-      }
-    }
-    return out;
-  };
-
   try {
-    const rpmGltf = await gltf.loadAsync("./models/characters/readyplayer.me.glb");
-    const rpmClips = retargetMixamoClips(soldierClips, true);
-    civils.push(prepareGltfCharacter(rpmGltf.scene, rpmClips, { height: 1.8 }));
+    const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
+    civils.push(
+      prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, {
+        height: 1.79,
+        hideMeshes: ["Sword"],
+      }),
+    );
   } catch (err) {
-    console.warn("readyplayer.me.glb non chargé:", err);
+    console.warn("citizen.glb non chargé:", err);
   }
 
   try {
-    const michelleGltf = await gltf.loadAsync("./models/characters/Michelle.glb");
-    const michelleClips = retargetMixamoClips(soldierClips, false);
-    civils.push(prepareGltfCharacter(michelleGltf.scene, michelleClips, { height: 1.74 }));
+    const gangsterGltf = await gltf.loadAsync("./models/characters/gangster.glb");
+    civils.push(
+      prepareGltfCharacter(gangsterGltf.scene, gangsterGltf.animations, {
+        height: 1.81,
+        hideMeshes: [
+          "Sniper",
+          "SMG",
+          "RocketLauncher",
+          "Revolver",
+          "Revolver_Small",
+          "GrenadeLauncher",
+          "ShortCannon",
+          "Shotgun",
+          "Sniper_2",
+          "Shovel",
+          "Knife_2",
+          "Knife_1",
+        ],
+      }),
+    );
   } catch (err) {
-    console.warn("Michelle.glb non chargé:", err);
-  }
-
-  // Fallback si les modèles réalistes ne sont pas disponibles
-  if (civils.length === 0) {
-    try {
-      const citizenGltf = await gltf.loadAsync("./models/characters/citizen.glb");
-      civils.push(prepareGltfCharacter(citizenGltf.scene, citizenGltf.animations, { height: 1.79, hideMeshes: ["Sword"] }));
-    } catch (err) {
-      console.warn("citizen.glb non chargé:", err);
-    }
+    console.warn("gangster.glb non chargé:", err);
   }
 
   let house: THREE.Object3D | null = null;
